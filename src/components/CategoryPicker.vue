@@ -336,7 +336,8 @@ function onKey(e) {
   .trigger { width: 100%; gap: var(--sp-8); }
   .m-label { display: block; flex: 1; text-align: left; }
   .m-label.empty { color: var(--color-placeholder); }
-  .panel { width: 100%; max-height: 60vh; }
+  /* 分類旁多了拆帳鈕後，觸發鈕只剩半寬：面板改成跟表單同寬（對話框左右內距各 16px），不跟著觸發鈕縮 */
+  .panel { width: calc(100vw - 32px); max-width: 480px; max-height: 60vh; }
   .option { min-height: 44px; }
   .seg-btn { height: 40px; }
   .search { height: 40px; }
