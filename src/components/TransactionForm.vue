@@ -499,8 +499,10 @@ defineExpose({ flushTag })
   .f-settle { order: 3; width: auto; min-width: 0; }
   .f-settle.settle { gap: var(--sp-12); }
   .f-settle > .w-amount { width: auto; }
-  .f-cat { order: 4; }
-  .f-split { order: 4; width: auto; min-width: 0; }
+  /* 備註排在分類上面（2026-12-02 使用者要求：拆帳時整筆備註才不會被擠到各行下面；拆不拆帳位置都一樣） */
+  .f-note { order: 4; }
+  .f-cat { order: 5; }
+  .f-split { order: 5; width: auto; min-width: 0; }
   /* 每一行兩列：分類＋金額＋刪除；備註在下一列（寬度同分類＋金額） */
   .split-line { display: grid; grid-template-columns: minmax(0, 1fr) 104px 44px; }
   .sl-cat { width: auto; min-width: 0; grid-column: 1; grid-row: 1; }
@@ -510,16 +512,15 @@ defineExpose({ flushTag })
   .split-line + .split-line { margin-top: var(--sp-8); }
   .line-del { width: 44px; height: 44px; }
   .add-line { height: 44px; }
-  .f-account { order: 5; }
-  .f-to { order: 6; }
-  .f-date { order: 7; }
+  .f-account { order: 6; }
+  .f-to { order: 7; }
+  .f-date { order: 8; }
   .date-row > .w-date { flex: 1; width: auto; }
-  .f-repeat { order: 8; }
-  .f-every { order: 9; }
-  .f-weekdays { order: 10; }
-  .f-end { order: 11; }
-  .f-weekend { order: 12; }
-  .f-note { order: 13; }
+  .f-repeat { order: 9; }
+  .f-every { order: 10; }
+  .f-weekdays { order: 11; }
+  .f-end { order: 12; }
+  .f-weekend { order: 13; }
   .f-tags { order: 14; }
   /* 手機：附帶設定直接排進單欄，緊接在「重複」下方 */
   .repeat-row { display: contents; }
