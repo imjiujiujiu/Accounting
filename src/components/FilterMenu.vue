@@ -12,6 +12,8 @@ const props = defineProps({
   groups: { type: Array, default: () => [] },
   searchable: Boolean,
   emptyText: { type: String, default: '沒有選項' },
+  /** 選單最上方固定一列總的「全部」（例：「全部分類」）：有任何勾選時顯示減號，點一下＝清除；不捲動，選到的項目在很下面也看得出來 */
+  allLabel: { type: String, default: '' },
 })
 const emit = defineEmits(['toggle', 'clear'])
 
@@ -37,6 +39,19 @@ const shown = computed(() => {
     </button>
     <div v-if="open" class="dropdown">
       <input v-if="searchable" v-model="q" class="input search body2" placeholder="搜尋" />
+      <button
+        v-if="allLabel"
+        type="button"
+        class="row all body1"
+        :class="count ? 'mixed' : 'off'"
+        role="checkbox"
+        :aria-checked="count ? 'mixed' : false"
+        :disabled="!count"
+        @click="emit('clear')"
+      >
+        <span class="box"><Icon v-if="count" name="minus" :size="14" color="var(--color-card)" /></span>
+        <span class="text">{{ allLabel }}</span>
+      </button>
       <div class="scroll">
         <div v-for="g in shown" :key="g.name" class="group">
           <p v-if="g.name" class="caption c-text">{{ g.name }}</p>
@@ -96,6 +111,10 @@ const shown = computed(() => {
 .row:hover .box { border-color: var(--color-line-hover); }
 .row.on:hover .box, .row.mixed:hover .box { border-color: var(--color-primary); }
 .dim .text { opacity: .55; }
+/* 總的「全部」：固定在清單上方，下面一條分隔線；沒有勾選時不能點 */
+.row.all { flex-shrink: 0; padding-bottom: var(--sp-8); border-bottom: 1px solid var(--color-line); }
+.row.all:disabled { cursor: default; }
+.row.all:disabled:hover .box { border-color: var(--color-line); }
 .foot { display: flex; justify-content: flex-end; border-top: 1px solid var(--color-line); padding-top: var(--sp-8); flex-shrink: 0; }
 .clear { color: var(--color-text); padding: 0 var(--sp-4); }
 .clear:hover { color: var(--color-title); }

@@ -24,9 +24,8 @@ const num = (v) => formatNumber(v, props.currency, refs.currencies)
 const color = computed(() => (props.kind === 'expense' ? 'var(--color-expense)' : 'var(--color-income)'))
 
 function showInList(tagId) {
+  // 只設標籤，不動分類（2026-12-02 使用者選定：少一個要清的條件；清單上方本來就分開顯示收入／支出）
   filters.tagIds = [tagId]
-  // 沒有分類篩選時只看這個收支，清單的合計才會跟這裡一致
-  if (!filters.types.length) filters.types = [props.kind]
   router.push('/')
   window.scrollTo({ top: 0 })
 }
