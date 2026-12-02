@@ -40,7 +40,7 @@ const shown = computed(() => {
       <!-- 清除：放在清單上方、不跟著捲動（2026-12-02 使用者要求；已勾的項目在很下面時也找得到） -->
       <div v-if="count" class="top">
         <span class="caption c-text">已選 {{ count }}</span>
-        <button class="clear body2" type="button" @click="emit('clear')">清除</button>
+        <button class="clear caption" type="button" @click="emit('clear')">清除</button>
       </div>
       <div class="scroll">
         <div v-for="g in shown" :key="g.name" class="group">
