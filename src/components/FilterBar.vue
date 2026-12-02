@@ -113,6 +113,15 @@ function clearAll() {
   filters.tagIds = []
   filters.pendingOnly = false
 }
+// 電腦版「清除篩選」：分類、標籤、預估、關鍵字一次清掉（期間、帳戶不動）。
+// 起因（2026-12-02）：從統計點分類／標籤跳到清單後篩選會留著，回統計要逐一打開下拉取消
+const anyFilter = computed(() => totalCount.value > 0 || !!keyword.value.trim())
+function clearFilters() {
+  clearAll()
+  clearTimeout(timer)
+  keyword.value = ''
+  filters.keyword = ''
+}
 </script>
 
 <template>
@@ -132,6 +141,7 @@ function clearAll() {
         :count="categoryCount"
         :groups="categoryGroups"
         :searchable="categorySearchable"
+        all-label="全部分類"
         @toggle="onCategoryToggle"
         @clear="clearCategories"
       />
@@ -141,11 +151,15 @@ function clearAll() {
         :groups="tagGroups"
         :searchable="tagGroups[0].items.length >= TAG_SEARCH_MIN"
         empty-text="還沒有標籤"
+        all-label="全部標籤"
         @toggle="onTagToggle"
         @clear="filters.tagIds = []"
       />
       <button class="chip" type="button" :class="{ on: filters.pendingOnly }" :aria-pressed="filters.pendingOnly" @click="filters.pendingOnly = !filters.pendingOnly">
         預估
+      </button>
+      <button v-if="anyFilter" class="chip clear-all" type="button" @click="clearFilters">
+        <Icon name="close" :size="16" color="var(--color-text)" />清除篩選
       </button>
     </div>
     <PeriodPicker />
@@ -242,6 +256,8 @@ function clearAll() {
 @media (max-width: 1100px) {
   .filter { flex-wrap: wrap; }
 }
+.clear-all { gap: var(--sp-4); color: var(--color-text); border-color: transparent; background: none; white-space: nowrap; }
+.clear-all:hover { color: var(--color-title); border-color: transparent; }
 .filter-btn, .sheet-backdrop, .sheet { display: none; }
 @media (max-width: 760px) {
   .left { flex-wrap: nowrap; flex-basis: 100%; gap: var(--sp-12); }
