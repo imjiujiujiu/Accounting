@@ -141,7 +141,6 @@ function clearFilters() {
         :count="categoryCount"
         :groups="categoryGroups"
         :searchable="categorySearchable"
-        all-label="全部分類"
         @toggle="onCategoryToggle"
         @clear="clearCategories"
       />
@@ -151,7 +150,6 @@ function clearFilters() {
         :groups="tagGroups"
         :searchable="tagGroups[0].items.length >= TAG_SEARCH_MIN"
         empty-text="還沒有標籤"
-        all-label="全部標籤"
         @toggle="onTagToggle"
         @clear="filters.tagIds = []"
       />
