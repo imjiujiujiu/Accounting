@@ -283,10 +283,12 @@ describe('demo：外幣刷卡拆帳（比照資料庫 20261208_foreign_split.sql
     expect(await api.transactions.estimate('KRW', 60000)).toBe(1309)
   })
 
-  it('外幣現金帳戶不能拆', async () => {
+  it('外幣現金帳戶也可以拆（2026-12-08）：各行為帳戶幣別，沒有預估', async () => {
     const api = createDemoApi()
-    const split = { id: 's-x', date: today(), account_id: 'a-krw', note: '', original_currency: 'USD',
-      lines: [{ id: 'x1', category_id: 'c-expense-晚餐', original_amount: 100 }, { id: 'x2', category_id: 'c-expense-晚餐', original_amount: 100 }] }
-    await expect(api.transactions.saveSplit({ split, tagNames: [] })).rejects.toThrow('拆帳目前只支援台幣帳戶')
+    const split = { id: 's-x', date: today(), account_id: 'a-krw', note: '燒酒',
+      lines: [{ id: 'x1', category_id: 'c-expense-晚餐', amount: 30000, note: '自己' }, { id: 'x2', category_id: 'c-expense-代墊', amount: 20000, note: '小姿' }] }
+    expect(await api.transactions.saveSplit({ split, tagNames: [] })).toBe('s-x')
+    const rows = (await api.transactions.list({ keyword: '燒酒' })).rows
+    expect(rows.map((r) => [r.amount, r.original_amount, r.is_pending]).sort()).toEqual([[20000, null, false], [30000, null, false]])
   })
 })

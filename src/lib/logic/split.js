@@ -3,7 +3,8 @@
 //   表單：form.split = { id, lines: [{ id, categoryId, amount, note, auto }] }；form.amount＝總額（帳單上的數字）。
 //     form.note＝整筆共用的備註（例：「7-11」）；line.note＝這一行自己的備註（例：「宵夜」，存在 line_note，可空白）。
 //     最後一行 auto＝true 時自動補差額（總額 − 其他行），使用者改了那一行就變成手動。
-//   只有主幣別（台幣）帳戶的支出可以拆：外幣現金帳戶、收入、離線時拆帳鈕停用。固定收支也可以拆（2026-11-26，規則存各行，每期產生一筆拆帳）。
+//   支出才能拆；收入、離線時拆帳鈕停用。固定收支也可以拆（2026-11-26，規則存各行，每期產生一筆拆帳），但只限主幣別帳戶。
+//   外幣現金帳戶也可以拆（2026-12-08）：總額與各行為帳戶幣別（日幣錢包填日圓），沒有預估與回壓。
 //   外幣刷卡也可以拆（2026-12-08）：總額（form.originalAmount）與各行金額都是原幣；預估台幣依各行原幣比例分配。
 //     回壓時填整筆的實際台幣（form.amount）與手續費（form.fee）：實際台幣依比例分到各行、手續費全部算在第一行（資料庫 save_split）。
 import { parseAmount, minorUnitOf, toInputString } from './money.js'
@@ -16,9 +17,12 @@ function formatAmount(minor, code, currencies) {
   return `${f.format(Math.abs(minor) / 10 ** d)} ${code}`
 }
 
-/** 各行金額的幣別：外幣刷卡為原幣，否則為主幣別 */
+/** 帳戶幣別（找不到帳戶時為主幣別） */
+const accountCurrencyOf = (accountId, ctx) => (ctx.accounts ?? []).find((a) => a.id === accountId)?.currency ?? ctx.baseCurrency ?? 'TWD'
+
+/** 各行金額的幣別：外幣刷卡為原幣，否則為帳戶幣別（外幣現金帳戶為該外幣） */
 export function splitCurrency(form, ctx) {
-  return isForeignForm(form) && form.originalCurrency ? form.originalCurrency : ctx.baseCurrency ?? 'TWD'
+  return isForeignForm(form) && form.originalCurrency ? form.originalCurrency : accountCurrencyOf(form.accountId, ctx)
 }
 const mu = (ctx, form) => minorUnitOf(form ? splitCurrency(form, ctx) : ctx.baseCurrency ?? 'TWD', ctx.currencies)
 const num = (v, ctx, form) => {
@@ -28,10 +32,14 @@ const num = (v, ctx, form) => {
 /** 總額欄位：外幣刷卡為原幣總額 */
 const totalOf = (form) => (isForeignForm(form) ? form.originalAmount : form.amount)
 
-/** 能不能拆（拆帳鈕停用的條件；已在拆帳中則一律可以繼續編輯） */
-export function canSplit(form, { online = true, accountCurrency, baseCurrency = 'TWD' } = {}) {
+/**
+ * 能不能拆（拆帳鈕停用的條件；已在拆帳中則一律可以繼續編輯）。
+ * repeating：設了重複（固定收支）時只限主幣別帳戶
+ */
+export function canSplit(form, { online = true, accountCurrency, baseCurrency = 'TWD', repeating = false } = {}) {
   if (form.split) return true
-  return form.type === 'expense' && online && (!accountCurrency || accountCurrency === baseCurrency)
+  if (repeating && accountCurrency && accountCurrency !== baseCurrency) return false
+  return form.type === 'expense' && online
 }
 
 /** 開始拆帳：第一行帶入原本的分類，第二行自動補差額 */
@@ -169,7 +177,7 @@ export function unsplitPayload(form, tagNames, ctx) {
 /** 既有拆帳 → form.split（lines 依 created_at 排序；金額為最小單位；外幣刷卡為原幣） */
 export function linesToSplit(splitId, lines, ctx) {
   const foreign = lines[0]?.original_amount != null
-  const code = foreign ? lines[0].original_currency : ctx.baseCurrency ?? 'TWD'
+  const code = foreign ? lines[0].original_currency : accountCurrencyOf(lines[0]?.account_id, ctx)
   const d = minorUnitOf(code, ctx.currencies)
   return {
     id: splitId,
@@ -187,7 +195,8 @@ export function linesToSplit(splitId, lines, ctx) {
  * 既有拆帳的整筆金額（填回表單用）：台幣＝{ amount }；外幣刷卡＝{ originalAmount（原幣總額）, amount（實際台幣，預估中為空）, fee }
  */
 export function splitTotals(lines, ctx) {
-  const base = minorUnitOf(ctx.baseCurrency ?? 'TWD', ctx.currencies)
+  // 實際金額、手續費、一般拆帳的總額都是帳戶幣別
+  const base = minorUnitOf(accountCurrencyOf(lines[0]?.account_id, ctx), ctx.currencies)
   const sum = (k) => lines.reduce((s, l) => s + (l[k] ?? 0), 0)
   if (lines[0]?.original_amount == null) return { amount: toInputString(sum('amount'), base) }
   const settled = lines.every((l) => l.amount != null)

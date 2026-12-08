@@ -41,7 +41,7 @@ const splitDisabled = computed(() => {
   const f = form.value
   if (!f) return true
   const acc = refs.accounts.find((a) => a.id === f.accountId)
-  return !canSplit(f, { online: isOnline.value, accountCurrency: acc?.currency, baseCurrency: baseCurrency.value })
+  return !canSplit(f, { online: isOnline.value, accountCurrency: acc?.currency, baseCurrency: baseCurrency.value, repeating: true })
 })
 const dirty = createDirty(() => (form.value ? { form: form.value, repeat } : null))
 

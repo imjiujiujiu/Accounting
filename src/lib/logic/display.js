@@ -174,7 +174,9 @@ export function splitView(split, ctx) {
   const foreign = first.original_amount != null
   const pending = split.all.some((l) => l.is_pending)
   const ocur = first.original_currency
-  const lineAmount = (l) => (foreign && pending ? shortAmount(l.original_amount, ocur, cs) : `$${num(l.counted_amount ?? 0)}`)
+  // 主幣別帳戶用「$」；外幣現金帳戶用該幣別（「¥3,000」）
+  const local = (n) => (cur === (ctx.baseCurrency ?? 'TWD') ? `$${num(n)}` : shortAmount(n, cur, cs))
+  const lineAmount = (l) => (foreign && pending ? shortAmount(l.original_amount, ocur, cs) : local(l.counted_amount ?? 0))
   const detailText = partial
     ? `${shown.map(labelOf).join('・')}（共 ${formatAmount(total, cur, cs)}）`
     : split.all.map((l) => `${labelOf(l)} ${lineAmount(l)}`).join('・')
@@ -195,14 +197,15 @@ export function splitView(split, ctx) {
     amountText: formatSigned(-main, cur, cs),
     amountTone: allUncounted ? 'transfer' : 'expense',
     // 部分行不計入（代墊）時，標出實際計入的金額（提案）
-    note: allUncounted
+    // 外幣現金帳戶：不算進台幣合計（同一般外幣錢包的交易）
+    note: allUncounted || (ctx.scopeCurrency && cur !== ctx.scopeCurrency)
       ? '不計入'
       : (() => {
           const c = shown.filter((l) => !isUncountedAdvance(l, ctx.categoriesById, ctx.advanceCounted ?? true))
           if (c.length === shown.length) return ''
           return `計入 ${formatSigned(-c.reduce((a, l) => a + (l.counted_amount ?? 0), 0), cur, cs).replace(/ [A-Z]+$/, '')}`
         })(),
-    noteTitle: '代墊：選「全部帳戶」時不計入收支',
+    noteTitle: ctx.scopeCurrency && cur !== ctx.scopeCurrency ? '外幣錢包：不計入台幣合計' : '代墊：選「全部帳戶」時不計入收支',
   }
 }
 
