@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { createDemoApi } from './demo.js'
+import { createDemoApi, allocate } from './demo.js'
 import { today, addDays } from '../logic/period.js'
 
 // 示範模式比照資料庫：標籤不再被任何交易使用時自動刪除
@@ -251,5 +251,42 @@ describe('demo：刪除後「復原」', () => {
     expect(all.length).toBeGreaterThan(0)
     expect(all[0].split_lines.map((l) => l.amount)).toEqual([100, 50])
     expect(all[0].split_lines.map((l) => l.line_note)).toEqual(['隔天早餐', '計程車'])
+  })
+})
+
+describe('demo：外幣刷卡拆帳（比照資料庫 20261208_foreign_split.sql）', () => {
+  it('依比例分配：累計四捨五入，加總等於總額', () => {
+    expect(allocate(1290, [3001, 2999])).toEqual([645, 645])
+    expect(allocate(1290, [2000, 2999, 1001])).toEqual([430, 645, 215])
+    expect(allocate(100, [1, 1, 1])).toEqual([33, 34, 33])
+  })
+
+  it('預估依比例分到各行；回壓後實際台幣依比例、手續費算在第一行；預估筆數一筆算一次', async () => {
+    const api = createDemoApi()
+    const before = (await api.accounts.list()).find((a) => a.id === 'a-cube').pending_count
+    const base = { id: 's-jp', date: today(), account_id: 'a-cube', note: '燒肉', original_currency: 'KRW' }
+    const lines = [
+      { id: 'l1', category_id: 'c-expense-晚餐', original_amount: 30000, note: '自己' },
+      { id: 'l2', category_id: 'c-expense-代墊', original_amount: 30000, note: '小姿' },
+    ]
+    await api.transactions.saveSplit({ split: { ...base, amount: null, fee: null, lines }, tagNames: [] })
+    let rows = (await api.transactions.list({ keyword: '燒肉' })).rows
+    const est = rows.map((r) => r.estimated_amount)
+    expect(rows.every((r) => r.is_pending)).toBe(true)
+    expect(est[0] + est[1]).toBe(await api.transactions.estimate('KRW', 60000))
+    expect((await api.accounts.list()).find((a) => a.id === 'a-cube').pending_count).toBe(before + 1)
+
+    await api.transactions.saveSplit({ split: { ...base, amount: 1290, fee: 19, lines }, tagNames: [] })
+    rows = (await api.transactions.list({ keyword: '燒肉' })).rows.sort((a, b) => a.id.localeCompare(b.id))
+    expect(rows.map((r) => [r.amount, r.fee, r.counted_amount])).toEqual([[645, 19, 664], [645, null, 645]])
+    // 之後的預估用整筆的匯率：(1290 + 19) / 60000
+    expect(await api.transactions.estimate('KRW', 60000)).toBe(1309)
+  })
+
+  it('外幣現金帳戶不能拆', async () => {
+    const api = createDemoApi()
+    const split = { id: 's-x', date: today(), account_id: 'a-krw', note: '', original_currency: 'USD',
+      lines: [{ id: 'x1', category_id: 'c-expense-晚餐', original_amount: 100 }, { id: 'x2', category_id: 'c-expense-晚餐', original_amount: 100 }] }
+    await expect(api.transactions.saveSplit({ split, tagNames: [] })).rejects.toThrow('拆帳目前只支援台幣帳戶')
   })
 })

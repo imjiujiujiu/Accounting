@@ -29,7 +29,7 @@ if (ok) await api.transactions.save(formToPayload(form, ctx))
 
 | 區塊 | 方法 |
 |---|---|
-| `api.transactions` | `list(filters, page, pages = 1)`（往下捲動讀取；`pages` 用來一次重讀已載入的批數）`count` `summary` `byCategory` `byPeriod`（趨勢圖）`byTag`（依標籤統計）`trip`（旅程合計）`recent` `get` `save` `saveSplit` `remove` `removeSplit`（拆帳）`snapshot` `restore`（刪除後「復原」：刪除前讀出原始列與標籤名稱，復原時用同一個 id 寫回）`estimate` `lastUsedAccountId` |
+| `api.transactions` | `list(filters, page, pages = 1)`（往下捲動讀取；`pages` 用來一次重讀已載入的批數）`count` `summary` `byCategory` `byPeriod`（趨勢圖）`byTag`（依標籤統計）`trip`（旅程合計）`recent` `get` `save` `saveSplit`（拆帳；外幣刷卡帶 `original_currency`、整筆 `amount`／`fee`，各行 `original_amount`）`remove` `removeSplit``snapshot` `restore`（刪除後「復原」：刪除前讀出原始列與標籤名稱，復原時用同一個 id 寫回）`estimate` `lastUsedAccountId` |
 | `api.accounts` | `list`（含餘額、預估筆數、`canDelete`）`create` `update` `setActive` `reorder`（拖曳排序）`remove` |
 | `api.categories` | `list`（含 txn_count、canDelete、小分類的 `parent_icon`）`save`（`save_category`：新增／編輯／換組／顏色）`recent`（最近使用）`create` `update` `remove`（`delete_category`：交易與規則改套「其他」或「其他X」並加同名標籤） |
 | `api.tags` | `list` `getOrCreate` `rename` `remove` |

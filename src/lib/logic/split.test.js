@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { createEmptyForm, validateForm } from './transactionForm.js'
-import { startSplit, addLine, removeLine, editLineAmount, fillAuto, validateSplit, splitToPayload, linesToSplit, mergeSplits, splitAmounts, canSplit, endSplit } from './split.js'
+import { startSplit, addLine, removeLine, editLineAmount, fillAuto, validateSplit, splitToPayload, unsplitPayload, linesToSplit, splitTotals, mergeSplits, splitAmounts, canSplit, endSplit } from './split.js'
 import { splitView } from './display.js'
 
 const ctx = { baseCurrency: 'TWD', currencies: [{ code: 'TWD', minor_unit: 0 }], accounts: [{ id: 'cube', name: 'Cube', currency: 'TWD' }] }
@@ -113,7 +113,8 @@ describe('拆帳表單', () => {
   it('能不能拆', () => {
     expect(canSplit({ type: 'expense' }, { accountCurrency: 'TWD' })).toBe(true)
     expect(canSplit({ type: 'income' }, {})).toBe(false)
-    expect(canSplit({ type: 'expense', isForeign: true }, {})).toBe(false)
+    // 外幣刷卡也可以拆（2026-12-08）；外幣現金帳戶不行
+    expect(canSplit({ type: 'expense', isForeign: true }, { accountCurrency: 'TWD' })).toBe(true)
     expect(canSplit({ type: 'expense' }, { online: false })).toBe(false)
     expect(canSplit({ type: 'expense' }, { accountCurrency: 'JPY' })).toBe(false)
     // 固定收支也可以拆（2026-11-26）
@@ -163,5 +164,88 @@ describe('拆帳清單', () => {
     expect(splitView(it0.split, vctx({})).detailText).toBe('自己 $528・代墊 $770')
     const [it1] = mergeSplits([n1], new Map([['s', [n1, l2]]]))
     expect(splitView(it1.split, vctx({ categoryFiltered: true })).detailText).toBe('自己（共 1,298 TWD）')
+  })
+})
+
+describe('外幣刷卡拆帳（2026-12-08）', () => {
+  const fctx = { ...ctx, currencies: [{ code: 'TWD', minor_unit: 0 }, { code: 'JPY', minor_unit: 0 }, { code: 'USD', minor_unit: 2 }] }
+  const jpy = () => ({ ...createEmptyForm({ lastAccountId: 'cube' }), categoryId: 'dinner', isForeign: true, originalCurrency: 'JPY', originalAmount: '6000' })
+
+  it('總額與各行都是原幣：最後一行補差額、差額提示用原幣', () => {
+    const f = jpy()
+    startSplit(f, fctx)
+    expect(f.split.lines[1].amount).toBe('6000')
+    editLineAmount(f, 0, '3000', fctx)
+    expect(f.split.lines[1].amount).toBe('3000')
+    editLineAmount(f, 1, '2000', fctx)
+    expect(validateSplit(f, fctx).errors.splitSum).toBe('各行加起來 5,000 JPY，還差 1,000 JPY')
+  })
+
+  it('小數位依原幣：日幣不能有小數、美金可以兩位', () => {
+    const f = jpy()
+    startSplit(f, fctx)
+    editLineAmount(f, 0, '10.5', fctx)
+    expect(validateSplit(f, fctx).errors.lines[0].amount).toBe('請輸入整數金額')
+    const u = { ...jpy(), originalCurrency: 'USD', originalAmount: '20.50' }
+    startSplit(u, fctx)
+    editLineAmount(u, 0, '10.25', fctx)
+    expect(u.split.lines[1].amount).toBe('10.25')
+  })
+
+  it('payload：預估中不帶實際金額；各行帶 original_amount', () => {
+    const f = jpy()
+    startSplit(f, fctx)
+    f.split.lines[1].categoryId = 'adv'
+    editLineAmount(f, 0, '3000', fctx)
+    const { split } = splitToPayload(f, [], fctx)
+    expect(split).toMatchObject({ original_currency: 'JPY', amount: null, fee: null })
+    expect(split.lines.map((l) => [l.original_amount, l.amount])).toEqual([[3000, undefined], [3000, undefined]])
+  })
+
+  it('payload：回壓帶整筆實際台幣與手續費；沒填實際金額時手續費不送', () => {
+    const f = { ...jpy(), amount: '1290', fee: '19' }
+    startSplit(f, fctx)
+    expect(splitToPayload(f, [], fctx).split).toMatchObject({ amount: 1290, fee: 19 })
+    f.amount = ''
+    expect(splitToPayload(f, [], fctx).split).toMatchObject({ amount: null, fee: null })
+  })
+
+  it('取消拆帳：一行帶原幣總額', () => {
+    const f = { ...jpy(), splitWas: 's1', amount: '1290', fee: '19' }
+    const { split } = unsplitPayload(f, [], fctx)
+    expect(split).toMatchObject({ id: 's1', original_currency: 'JPY', amount: 1290, fee: 19 })
+    expect(split.lines).toEqual([{ id: f.id, category_id: 'dinner', original_amount: 6000 }])
+  })
+
+  it('既有拆帳載入：各行為原幣；整筆的原幣總額、實際台幣、手續費', () => {
+    const lines = [
+      { id: 'a', category_id: 'dinner', original_amount: 3000, original_currency: 'JPY', amount: 645, fee: 19 },
+      { id: 'b', category_id: 'adv', original_amount: 3000, original_currency: 'JPY', amount: 645, fee: null },
+    ]
+    expect(linesToSplit('s', lines, fctx).lines.map((l) => l.amount)).toEqual(['3000', '3000'])
+    expect(splitTotals(lines, fctx)).toEqual({ originalAmount: '6000', amount: '1290', fee: '19' })
+    const pending = lines.map((l) => ({ ...l, amount: null, fee: null, estimated_amount: 650 }))
+    expect(splitTotals(pending, fctx)).toEqual({ originalAmount: '6000', amount: '', fee: '' })
+    expect(splitTotals([{ amount: 51 }, { amount: 38 }], fctx)).toEqual({ amount: '89' })
+  })
+
+  it('清單：預估中明細顯示原幣、回壓後顯示台幣；預估標記、原幣總額', () => {
+    const view = (all) =>
+      splitView({ id: 's', lines: all, all }, {
+        accountsById: new Map([['cube', { id: 'cube', name: 'Cube', currency: 'TWD' }]]),
+        categoriesById: new Map([['dinner', { id: 'dinner', name: '晚餐' }], ['adv', { id: 'adv', name: '代墊' }]]),
+        currencies: fctx.currencies,
+      })
+    const base = { account_id: 'cube', original_currency: 'JPY', original_amount: 3000, note: '燒肉' }
+    const pending = [
+      { ...base, category_id: 'dinner', is_pending: true, counted_amount: 650 },
+      { ...base, category_id: 'adv', is_pending: true, counted_amount: 650 },
+    ]
+    expect(view(pending)).toMatchObject({ detailText: '晚餐 ¥3,000・代墊 ¥3,000', isPending: true, amountText: '-1,300 TWD', originalText: '-6,000 JPY' })
+    const settled = [
+      { ...base, category_id: 'dinner', is_pending: false, counted_amount: 664 },
+      { ...base, category_id: 'adv', is_pending: false, counted_amount: 645 },
+    ]
+    expect(view(settled)).toMatchObject({ detailText: '晚餐 $664・代墊 $645', isPending: false, amountText: '-1,309 TWD' })
   })
 })

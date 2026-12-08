@@ -77,6 +77,11 @@ function seed() {
     // 拆帳：合付三人份，自己的午餐＋幫朋友墊的
     tx({ date: d(2), type: 'expense', account_id: 'a-cube', category_id: c('expense', '午餐'), amount: 528, note: '大戶屋 x3', line_note: '自己', split_id: 's-otoya', tags: ['t-friends'], created_at: at(2900) }),
     tx({ date: d(2), type: 'expense', account_id: 'a-cube', category_id: c('expense', '代墊'), amount: 770, note: '大戶屋 x3', line_note: '小姿、阿凱', split_id: 's-otoya', tags: ['t-friends'], created_at: at(2899) }),
+    // 外幣刷卡拆帳（預估中）：幫旅伴一起刷，帳單上是一筆
+    tx({ date: d(2), type: 'expense', account_id: 'a-cube', category_id: c('expense', '晚餐'), estimated_amount: 1001, original_amount: 42000, original_currency: 'KRW',
+      note: '黑豬肉燒烤', line_note: '自己', split_id: 's-bbq', tags: ['t-jeju'], created_at: at(2950) }),
+    tx({ date: d(2), type: 'expense', account_id: 'a-cube', category_id: c('expense', '代墊'), estimated_amount: 1001, original_amount: 42000, original_currency: 'KRW',
+      note: '黑豬肉燒烤', line_note: '小姿', split_id: 's-bbq', tags: ['t-jeju'], created_at: at(2949) }),
     tx({ date: d(40), type: 'transfer', account_id: 'a-esun', to_account_id: 'a-cube', amount: 3200, to_amount: 3200, note: '繳 Cube 卡費', created_at: at(60000) }),
   ]
 
@@ -106,6 +111,21 @@ function seed() {
   ]
   return { accounts, categories, tags, transactions, rules, defaultRates: [{ currency: 'JPY', rate: 0.21 }] }
 }
+
+/** 依比例分配（比照資料庫 split_allocate：累計四捨五入，加總＝總額） */
+export function allocate(total, weights) {
+  const sum = weights.reduce((a, b) => a + b, 0)
+  let cum = 0
+  let prev = 0
+  return weights.map((w) => {
+    cum += w
+    const cur = Math.round((total * cum) / sum)
+    const out = cur - prev
+    prev = cur
+    return out
+  })
+}
+const countOnce = (rows) => new Set(rows.map((t) => t.split_id ?? t.id)).size
 
 export function createDemoApi() {
   const db = seed()
@@ -149,7 +169,12 @@ export function createDemoApi() {
     const settled = db.transactions
       .filter((t) => t.original_currency === currency && t.amount != null)
       .sort((a, b) => (b.settled_at ?? '').localeCompare(a.settled_at ?? ''))[0]
-    if (settled) return Math.round(((settled.amount + (settled.fee ?? 0)) * original) / settled.original_amount)
+    if (settled) {
+      // 拆帳：整筆加總計算匯率（比照資料庫 estimate_amount）
+      const rows = settled.split_id ? db.transactions.filter((t) => t.split_id === settled.split_id && t.amount != null) : [settled]
+      const paid = rows.reduce((a, t) => a + t.amount + (t.fee ?? 0), 0)
+      return Math.round((paid * original) / rows.reduce((a, t) => a + t.original_amount, 0))
+    }
     const r = db.defaultRates.find((x) => x.currency === currency)
     if (!r) return null
     return Math.round((r.rate * original) / 10 ** minorUnitOf(currency))
@@ -198,8 +223,8 @@ export function createDemoApi() {
         const expense = sum('expense')
         return delay({
           currency: scopeOf(f), income, expense, net: income - expense,
-          estimatedCount: rows.filter((t) => t.is_pending && t.estimated_amount != null).length,
-          excludedCount: rows.filter((t) => t.is_pending && t.estimated_amount == null).length,
+          estimatedCount: countOnce(rows.filter((t) => t.is_pending && t.estimated_amount != null)),
+          excludedCount: countOnce(rows.filter((t) => t.is_pending && t.estimated_amount == null)),
         })
       },
       async byCategory(f = {}, kind = 'expense') {
@@ -290,9 +315,26 @@ export function createDemoApi() {
         return delay(null)
       },
       // 拆帳：比照資料庫 save_split（≥ 2 行：寫入各行、刪除拿掉的行；1 行：變回一般交易）
+      //   外幣刷卡：各行原幣；預估／實際台幣依原幣比例分配，手續費算在第一行
       async saveSplit({ split, tagNames = [] }) {
         const acct = acc(split.account_id)
         if (split.lines.length > 1 && acct?.currency !== 'TWD') throw new ApiError('invalid', '拆帳目前只支援台幣帳戶')
+        const fcur = split.original_currency || null
+        const weights = split.lines.map((l) => l.original_amount)
+        let amounts = null
+        let ests = null
+        if (fcur) {
+          if (split.amount != null) {
+            amounts = allocate(split.amount, weights)
+            if (amounts.some((x) => x <= 0)) throw new ApiError('invalid', '實際金額太小，無法分到每一行')
+          } else {
+            const old = db.transactions.filter((t) => t.split_id === split.id)
+            const sig = (xs) => xs.map((x) => `${x.id}:${x.original_amount}:${x.original_currency ?? fcur}`).sort().join(',')
+            const same = old.length && old.every((t) => t.amount == null && t.estimated_amount != null) && sig(old) === sig(split.lines)
+            const total = same ? old.reduce((a, t) => a + t.estimated_amount, 0) : estimate(fcur, weights.reduce((a, b) => a + b, 0))
+            ests = total == null ? null : allocate(total, weights)
+          }
+        }
         const keep = split.lines.map((l) => l.id)
         const removed = db.transactions.filter((t) => t.split_id === split.id && !keep.includes(t.id))
         db.transactions = db.transactions.filter((t) => !removed.includes(t))
@@ -303,8 +345,9 @@ export function createDemoApi() {
           await this.save({
             txn: {
               id: l.id, date: split.date, type: 'expense', account_id: split.account_id, to_account_id: null,
-              category_id: l.category_id, amount: l.amount, to_amount: null, original_amount: null,
-              original_currency: null, fee: null, note: split.note ?? '',
+              category_id: l.category_id, amount: fcur ? (amounts?.[i] ?? null) : l.amount, to_amount: null,
+              original_amount: fcur ? l.original_amount : null, original_currency: fcur,
+              fee: fcur && amounts && i === 0 ? (split.fee ?? null) : null, note: split.note ?? '',
               ...(exists ? {} : { created_at: new Date(base + i).toISOString() }),
             },
             tagNames,
@@ -312,6 +355,7 @@ export function createDemoApi() {
           const row = db.transactions.find((t) => t.id === l.id)
           row.split_id = split.lines.length > 1 ? split.id : null
           row.line_note = split.lines.length > 1 ? (l.note ?? '').trim() : ''
+          if (ests) row.estimated_amount = ests[i]
         }
         return delay(split.lines.length > 1 ? split.id : null)
       },
@@ -350,8 +394,8 @@ export function createDemoApi() {
       async list() {
         const rows = db.accounts.map((a) => {
           let balance = a.initial_balance
-          let pending = 0
-          let pendingNo = 0
+          const pending = new Set()
+          const pendingNo = new Set()
           let count = 0
           for (const t of db.transactions.map(derive)) {
             if (t.account_id === a.id) {
@@ -359,8 +403,8 @@ export function createDemoApi() {
               if (t.type === 'income') balance += t.counted_amount ?? 0
               if (t.type === 'expense') balance -= t.counted_amount ?? 0
               if (t.type === 'transfer') balance -= t.amount
-              if (t.is_pending) pending++
-              if (t.is_pending && t.estimated_amount == null) pendingNo++
+              if (t.is_pending) pending.add(t.split_id ?? t.id)
+              if (t.is_pending && t.estimated_amount == null) pendingNo.add(t.split_id ?? t.id)
             }
             if (t.to_account_id === a.id) {
               count++
@@ -368,7 +412,7 @@ export function createDemoApi() {
             }
           }
           const rule_count = db.rules.filter((r) => r.account_id === a.id).length
-          return { ...a, balance, pending_count: pending, pending_unestimated_count: pendingNo, txn_count: count, rule_count, canDelete: count === 0 && rule_count === 0 }
+          return { ...a, balance, pending_count: pending.size, pending_unestimated_count: pendingNo.size, txn_count: count, rule_count, canDelete: count === 0 && rule_count === 0 }
         })
         return delay(rows.sort((x, y) => x.sort_order - y.sort_order))
       },

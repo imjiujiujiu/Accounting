@@ -10,7 +10,7 @@ import { openAccountDrawer } from '../lib/accountDrawer.js'
 // 只有收入／支出、非外幣、連線中可以設定。由規則產生的交易顯示「來自固定收支 ›」，點擊跳到管理頁的該規則。
 // 「儲存後再記一筆」（需求 3.8）：新增時勾選，儲存成功（或暫存）後不關閉，換成新的一筆並帶入帳戶、日期、幣別、分類。
 // 每次開啟對話框都是未勾選；設定了重複時不顯示。
-// 拆帳（專案文件 claude/advance-and-split.md）：只有台幣支出、連線中可以拆；存檔走 api.transactions.saveSplit。
+// 拆帳（專案文件 claude/advance-and-split.md）：只有台幣帳戶的支出（含外幣刷卡）、連線中可以拆；存檔走 api.transactions.saveSplit。
 // 拆帳＋重複（2026-11-26）：存成拆帳規則（各行一起存），每期產生一筆拆帳。
 // 編輯拆帳時表單載入整筆的所有行；刪除＝刪除整筆。
 import { ref, reactive, watch, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
@@ -30,8 +30,7 @@ import { createEmptyForm, continueForm, txnToForm, validateForm, formToPayload }
 import { focusFirstInvalid, isSubmitEnter } from '../lib/focusInvalid.js'
 import { createRepeat, canRepeat, validateRepeat, formToRulePayload, ruleLabel, savedRuleToast } from '../lib/logic/recurring.js'
 import { openRule, manageTab } from '../lib/ruleDialog.js'
-import { canSplit, validateSplit, splitToPayload, linesToSplit } from '../lib/logic/split.js'
-import { toInputString, minorUnitOf } from '../lib/logic/money.js'
+import { canSplit, validateSplit, splitToPayload, unsplitPayload, linesToSplit, splitTotals } from '../lib/logic/split.js'
 import { formatSigned } from '../lib/logic/display.js'
 
 const router = useRouter()
@@ -120,7 +119,8 @@ watch(
         f.split = linesToSplit(t.split_id, lines, c)
         f.id = lines[0].id
         f.categoryId = lines[0].category_id
-        f.amount = toInputString(lines.reduce((sum, l) => sum + (l.amount ?? 0), 0), minorUnitOf(baseCurrency.value, c.currencies))
+        // 總額；外幣刷卡另有原幣總額、整筆的實際台幣與手續費
+        Object.assign(f, splitTotals(lines, c))
       }
       form.value = f
       dirty.mark()
@@ -185,10 +185,8 @@ async function save() {
 async function saveSplit() {
   const f = form.value
   const c = ctx()
-  const { txn, tagNames } = formToPayload({ ...f, split: null }, c)
-  const payload = f.split
-    ? splitToPayload(f, tagNames, c)
-    : { split: { id: f.splitWas, date: f.date, account_id: f.accountId, note: txn.note, lines: [{ id: f.id, category_id: f.categoryId, amount: txn.amount }] }, tagNames }
+  const { tagNames } = formToPayload({ ...f, split: null }, c)
+  const payload = f.split ? splitToPayload(f, tagNames, c) : unsplitPayload(f, tagNames, c)
   if (!isOnline.value) {
     failMessage.value = OFFLINE_MESSAGE
     return
