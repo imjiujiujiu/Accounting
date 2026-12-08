@@ -446,7 +446,8 @@ defineExpose({ flushTag })
 .line-del:hover { background: var(--color-tag); }
 .split-foot { display: flex; align-items: center; gap: var(--sp-16); }
 .add-line { display: inline-flex; align-items: center; gap: var(--sp-4); height: 32px; color: var(--color-primary); }
-.w-tags { min-width: 150px; max-width: 320px; flex: 0 0 auto; }
+/* 固定寬度：選了標籤也不撐寬，避免右邊欄位和對話框跳動；標籤多時往下換行 */
+.w-tags { width: 200px; flex: none; }
 .w-amount { width: 100px; }
 .w-currency { width: 100px; }
 .w-account { width: 120px; }
@@ -472,7 +473,7 @@ defineExpose({ flushTag })
 
 .tag-box { position: relative; }
 .tags-input { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); height: auto; min-height: 40px; padding: var(--sp-4) var(--sp-12); cursor: text; }
-.tags-input input { flex: 1; width: 0; min-width: 100px; background: none; border: 0; outline: none; height: 30px; font-size: 14px; }
+.tags-input input { flex: 1; width: 0; min-width: 48px; background: none; border: 0; outline: none; height: 30px; font-size: 14px; }
 .tags-input input::placeholder { color: var(--color-placeholder); }
 .tags-input .tag button { display: grid; place-items: center; }
 .suggest {
