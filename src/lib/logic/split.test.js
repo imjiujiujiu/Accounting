@@ -116,7 +116,9 @@ describe('拆帳表單', () => {
     // 外幣刷卡也可以拆（2026-12-08）；外幣現金帳戶不行
     expect(canSplit({ type: 'expense', isForeign: true }, { accountCurrency: 'TWD' })).toBe(true)
     expect(canSplit({ type: 'expense' }, { online: false })).toBe(false)
-    expect(canSplit({ type: 'expense' }, { accountCurrency: 'JPY' })).toBe(false)
+    // 外幣現金帳戶也可以拆（2026-12-08）；設了重複時只限主幣別帳戶
+    expect(canSplit({ type: 'expense' }, { accountCurrency: 'JPY' })).toBe(true)
+    expect(canSplit({ type: 'expense' }, { accountCurrency: 'JPY', repeating: true })).toBe(false)
     // 固定收支也可以拆（2026-11-26）
     expect(canSplit({ type: 'expense' }, { repeating: true })).toBe(true)
     expect(canSplit({ type: 'expense', split: {} }, { online: false })).toBe(true)
@@ -247,5 +249,30 @@ describe('外幣刷卡拆帳（2026-12-08）', () => {
       { ...base, category_id: 'adv', is_pending: false, counted_amount: 645 },
     ]
     expect(view(settled)).toMatchObject({ detailText: '晚餐 $664・代墊 $645', isPending: false, amountText: '-1,309 TWD' })
+  })
+})
+
+describe('外幣現金帳戶拆帳（2026-12-08）', () => {
+  const cctx = { ...ctx, currencies: [{ code: 'TWD', minor_unit: 0 }, { code: 'JPY', minor_unit: 0 }], accounts: [...ctx.accounts, { id: 'jpy', name: '日幣', currency: 'JPY' }] }
+  it('差額提示、載入用帳戶幣別', () => {
+    const f = { ...createEmptyForm({ lastAccountId: 'jpy' }), categoryId: 'dinner', amount: '6000' }
+    startSplit(f, cctx)
+    editLineAmount(f, 0, '2000', cctx)
+    editLineAmount(f, 1, '3000', cctx)
+    expect(validateSplit(f, cctx).errors.splitSum).toBe('各行加起來 5,000 JPY，還差 1,000 JPY')
+    expect(splitTotals([{ account_id: 'jpy', amount: 3000 }, { account_id: 'jpy', amount: 3000 }], cctx)).toEqual({ amount: '6000' })
+  })
+  it('清單明細用該幣別符號、全部帳戶時標「不計入」', () => {
+    const all = [
+      { account_id: 'jpy', category_id: 'dinner', amount: 3000, counted_amount: 3000, note: '居酒屋' },
+      { account_id: 'jpy', category_id: 'adv', amount: 3000, counted_amount: 3000, note: '居酒屋' },
+    ]
+    const v = splitView({ id: 's', lines: all, all }, {
+      accountsById: new Map([['jpy', { id: 'jpy', name: '日幣', currency: 'JPY' }]]),
+      categoriesById: new Map([['dinner', { id: 'dinner', name: '晚餐' }], ['adv', { id: 'adv', name: '代墊' }]]),
+      currencies: cctx.currencies,
+      scopeCurrency: 'TWD',
+    })
+    expect(v).toMatchObject({ detailText: '晚餐 ¥3,000・代墊 ¥3,000', amountText: '-6,000 JPY', note: '不計入' })
   })
 })

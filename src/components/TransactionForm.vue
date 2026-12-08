@@ -246,7 +246,7 @@ defineExpose({ flushTag })
             :disabled="splitDisabled && !splitOn"
             :aria-pressed="splitOn"
             aria-label="拆帳"
-            :title="splitOn ? '取消拆帳' : splitDisabled ? '只有台幣帳戶的支出可以拆帳（離線、外幣現金帳戶時不行）' : '拆帳：一筆消費分成多個分類'"
+            :title="splitOn ? '取消拆帳' : splitDisabled ? '只有支出可以拆帳（離線時不行；固定收支只限台幣帳戶）' : '拆帳：一筆消費分成多個分類'"
             @click="toggleSplit"
           >
             <Icon name="call_split" :size="20" :color="splitOn ? 'var(--color-primary)' : 'var(--color-text)'" />
@@ -271,7 +271,7 @@ defineExpose({ flushTag })
             :disabled="repeatDisabled"
             :aria-pressed="repeating"
             aria-label="重複"
-            :title="repeatDisabled ? '轉帳、外幣刷卡與離線時不能設定重複' : repeating ? '取消重複' : '設為固定收支（重複）'"
+            :title="repeatDisabled ? '轉帳、外幣刷卡、外幣帳戶的拆帳與離線時不能設定重複' : repeating ? '取消重複' : '設為固定收支（重複）'"
             @click="toggleRepeat"
           >
             <Icon name="repeat" :size="20" :color="repeating ? 'var(--color-primary)' : 'var(--color-text)'" />

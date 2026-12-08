@@ -71,7 +71,14 @@ function done(toast) {
 // 重複：只在新增時提供；轉帳、外幣刷卡或離線時停用並回到「不重複」
 const repeat = reactive(createRepeat())
 const repeatErrors = ref({})
-const repeatAllowed = computed(() => !!form.value && !editing.value && canRepeat(form.value) && isOnline.value)
+// 拆帳的固定收支只限主幣別帳戶：外幣現金帳戶拆帳中不能設重複
+const foreignAccount = computed(() => {
+  const acc = refs.accounts.find((a) => a.id === form.value?.accountId)
+  return !!acc && acc.currency !== baseCurrency.value
+})
+const repeatAllowed = computed(
+  () => !!form.value && !editing.value && canRepeat(form.value) && isOnline.value && !(form.value.split && foreignAccount.value),
+)
 watch(repeatAllowed, (ok) => {
   if (!ok) repeat.mode = 'none'
 })
@@ -82,7 +89,7 @@ const splitDisabled = computed(() => {
   const f = form.value
   if (!f) return true
   const acc = refs.accounts.find((a) => a.id === f.accountId)
-  return !canSplit(f, { online: isOnline.value, accountCurrency: acc?.currency, baseCurrency: baseCurrency.value })
+  return !canSplit(f, { online: isOnline.value, accountCurrency: acc?.currency, baseCurrency: baseCurrency.value, repeating: repeat.mode !== 'none' })
 })
 /** 編輯的是（或原本是）拆帳：存檔與刪除要處理整筆 */
 const splitId = computed(() => form.value?.split?.id ?? form.value?.splitWas ?? null)

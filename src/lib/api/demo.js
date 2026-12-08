@@ -318,7 +318,7 @@ export function createDemoApi() {
       //   外幣刷卡：各行原幣；預估／實際台幣依原幣比例分配，手續費算在第一行
       async saveSplit({ split, tagNames = [] }) {
         const acct = acc(split.account_id)
-        if (split.lines.length > 1 && acct?.currency !== 'TWD') throw new ApiError('invalid', '拆帳目前只支援台幣帳戶')
+        if (!acct) throw new ApiError('invalid', '找不到這個帳戶')
         const fcur = split.original_currency || null
         const weights = split.lines.map((l) => l.original_amount)
         let amounts = null
