@@ -66,6 +66,20 @@ const toAccountItems = computed(() => accountItems.value.map((o) => (o.heading ?
 const foreign = computed(() => isForeignForm(f))
 const showToAmount = computed(() => needsToAmount(f, ctx.value))
 const editingForeign = computed(() => !!props.original && props.original.original_amount != null)
+// 編輯中的那一筆（拆帳＝整筆加總）：預估、實際匯率都以整筆計算
+const originalWhole = computed(() => {
+  const o = props.original
+  const lines = o?.split_id ? o.split_lines ?? [] : []
+  if (!o || lines.length < 2) return o
+  const sum = (k) => lines.reduce((a, l) => a + (l[k] ?? 0), 0)
+  return {
+    ...o,
+    amount: lines.every((l) => l.amount != null) ? sum('amount') : null,
+    fee: lines.some((l) => l.fee != null) ? sum('fee') : null,
+    original_amount: o.original_amount == null ? null : sum('original_amount'),
+    estimated_amount: lines.some((l) => l.estimated_amount == null) ? null : sum('estimated_amount'),
+  }
+})
 
 // 幣別：只有支出可以改；收入、轉帳固定為帳戶幣別
 const currency = computed({
@@ -104,17 +118,17 @@ function toggleSplit() {
   if (f.split) endSplit(f)
   else startSplit(f, ctx.value)
 }
-// 總額改了 → 重算自動補差額的那一行
-watch(() => f.amount, () => splitOn.value && fillAuto(f, ctx.value))
+// 總額改了 → 重算自動補差額的那一行（外幣刷卡的總額是原幣）
+watch(() => [f.amount, f.originalAmount, f.isForeign], () => splitOn.value && fillAuto(f, ctx.value))
 const lineError = (i) => props.errors.lines?.[i] ?? {}
 const splitHint = computed(() => {
   if (!f.split) return ''
   if (props.errors.splitSum) return props.errors.splitSum
   const first = (props.errors.lines ?? []).map((e) => e.categoryId || e.amount).find(Boolean)
   if (first) return first
-  const { total, diff } = splitSums(f, ctx.value)
+  const { total, diff, currency: code } = splitSums(f, ctx.value)
   if (total === null || Number.isNaN(total) || diff === null || diff === 0) return ''
-  return `${diff > 0 ? '還差' : '多了'} ${formatAmount(Math.abs(diff), accCur.value, refs.currencies)}`
+  return `${diff > 0 ? '還差' : '多了'} ${formatAmount(Math.abs(diff), code, refs.currencies)}`
 })
 const splitHintError = computed(() => !!(props.errors.splitSum || props.errors.lines))
 
@@ -136,7 +150,7 @@ watch(
     if (!foreign.value || f.amount) return
     const n = parseAmount(f.originalAmount, minorUnitOf(f.originalCurrency, refs.currencies))
     if (!n || Number.isNaN(n)) return
-    const o = props.original
+    const o = originalWhole.value
     if (o && o.amount == null && o.original_amount === n && o.original_currency === f.originalCurrency) {
       estimate.value = o.estimated_amount // 刷卡當下存下的預估值，之後不隨匯率變動
       return
@@ -151,7 +165,7 @@ watch(
   },
   { immediate: true },
 )
-const rate = computed(() => (props.original ? exchangeRate(props.original, baseCurrency.value, refs.currencies) : null))
+const rate = computed(() => (originalWhole.value ? exchangeRate(originalWhole.value, baseCurrency.value, refs.currencies) : null))
 
 // 標籤：Enter 或逗號加入，空白時退格刪最後一個
 const tagInput = ref('')
@@ -232,7 +246,7 @@ defineExpose({ flushTag })
             :disabled="splitDisabled && !splitOn"
             :aria-pressed="splitOn"
             aria-label="拆帳"
-            :title="splitOn ? '取消拆帳' : splitDisabled ? '只有台幣支出可以拆帳（離線、外幣時不行）' : '拆帳：一筆消費分成多個分類'"
+            :title="splitOn ? '取消拆帳' : splitDisabled ? '只有台幣帳戶的支出可以拆帳（離線、外幣現金帳戶時不行）' : '拆帳：一筆消費分成多個分類'"
             @click="toggleSplit"
           >
             <Icon name="call_split" :size="20" :color="splitOn ? 'var(--color-primary)' : 'var(--color-text)'" />
@@ -308,7 +322,7 @@ defineExpose({ flushTag })
       </FormField>
 
       <FormField label="幣別" as="div" class="w-currency f-currency" :error="errors.originalCurrency">
-        <SelectMenu v-model="currency" :options="currencyItems" :disabled="f.type !== 'expense' || ruleMode || splitOn" :invalid="!!errors.originalCurrency" />
+        <SelectMenu v-model="currency" :options="currencyItems" :disabled="f.type !== 'expense' || ruleMode" :invalid="!!errors.originalCurrency" />
       </FormField>
 
       <!-- 回壓（提案：移到金額正下方）：只在編輯外幣刷卡時出現 -->
@@ -320,6 +334,7 @@ defineExpose({ flushTag })
           <TextInput v-model="f.fee" inputmode="decimal" :invalid="!!errors.fee" placeholder="可空白" />
         </FormField>
         <p v-if="rate" class="caption c-text rate">實際匯率：1 {{ original.original_currency }} ＝ {{ rate }} {{ accCur }}</p>
+        <p v-if="splitOn" class="caption c-text rate">依各行外幣比例分配，手續費算在第一行</p>
       </div>
 
       <!-- 拆帳的各行：電腦版換到下一列，手機排在分類下方 -->

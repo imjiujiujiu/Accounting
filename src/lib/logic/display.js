@@ -148,10 +148,19 @@ export function rowView(txn, ctx) {
   }
 }
 
+// 拆帳明細裡的外幣金額用符號（「晚餐 ¥3,000」）；沒有列出的幣別寫成「3,000 XXX」
+const SYMBOLS = { JPY: '¥', KRW: '₩', USD: 'US$', EUR: '€', GBP: '£', CNY: 'CN¥', HKD: 'HK$', THB: '฿' }
+function shortAmount(minor, code, cs) {
+  const n = formatAmount(minor, code, cs).replace(/ [A-Z]+$/, '')
+  return SYMBOLS[code] ? `${SYMBOLS[code]}${n}` : `${n} ${code}`
+}
+
 /**
  * 清單一列（拆帳，見 split.js 的 mergeSplits）。ctx 同 rowView，另需 categoryFiltered（有沒有篩分類）。
  * 沒篩分類：主金額＝總額，明細「午餐 $528・代墊 $770」；有篩分類：主金額＝符合的行加總，明細「午餐（共 1,298 TWD）」。
  * 明細的每一行：有行備註（line_note）就顯示行備註，否則顯示分類名稱（例：「隔天早餐 $51・宵夜 $38・其他餐飲 $45」）。
+ * 外幣刷卡（2026-12-08）：預估中明細顯示原幣（「晚餐 ¥3,000・代墊 ¥3,000」），回壓後顯示台幣（含手續費）；
+ *   主金額＝各行計入金額加總（預估／實際台幣），金額下方小字＝原幣總額，同一般外幣刷卡。
  */
 export function splitView(split, ctx) {
   const first = split.all[0]
@@ -162,9 +171,14 @@ export function splitView(split, ctx) {
   const labelOf = (l) => l.line_note || catOf(l)?.name || '—'
   const { total, main, partial, shown } = splitAmounts(split, !!ctx.categoryFiltered)
   const num = (n) => formatAmount(n, cur, cs).replace(/ [A-Z]+$/, '')
+  const foreign = first.original_amount != null
+  const pending = split.all.some((l) => l.is_pending)
+  const ocur = first.original_currency
+  const lineAmount = (l) => (foreign && pending ? shortAmount(l.original_amount, ocur, cs) : `$${num(l.counted_amount ?? 0)}`)
   const detailText = partial
     ? `${shown.map(labelOf).join('・')}（共 ${formatAmount(total, cur, cs)}）`
-    : split.all.map((l) => `${labelOf(l)} $${num(l.counted_amount ?? 0)}`).join('・')
+    : split.all.map((l) => `${labelOf(l)} ${lineAmount(l)}`).join('・')
+  const origTotal = foreign ? split.all.reduce((a, l) => a + (l.original_amount ?? 0), 0) : null
   const allUncounted = shown.every((l) => isUncountedAdvance(l, ctx.categoriesById, ctx.advanceCounted ?? true))
   return {
     title: first.note || catOf(first)?.name || '支出',
@@ -173,8 +187,10 @@ export function splitView(split, ctx) {
     tone: 'expense',
     accountName: acc?.name ?? '—',
     toAccountName: '',
-    isPending: false,
-    foreignText: '',
+    isPending: pending,
+    // 預估中明細已是原幣，不再重複原幣總額
+    foreignText: foreign && !pending ? `- ${formatAmount(origTotal, ocur, cs)}` : '',
+    originalText: foreign ? `-${formatAmount(origTotal, ocur, cs)}` : '',
     detailText,
     amountText: formatSigned(-main, cur, cs),
     amountTone: allUncounted ? 'transfer' : 'expense',

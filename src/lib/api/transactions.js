@@ -197,7 +197,9 @@ export function createTransactionsApi(db) {
 
     /**
      * 拆帳：新增或修改（資料庫 save_split，各行同一個資料庫交易）。
-     * payload：{ split: { id, date, account_id, note, lines: [{ id, category_id, amount }] }, tagNames }
+     * payload：{ split: { id, date, account_id, note, lines: [{ id, category_id, amount, note }] }, tagNames }
+     *   外幣刷卡（2026-12-08）：split 另帶 original_currency、amount（帳單上的實際台幣，null＝預估）、fee；
+     *   各行改帶 original_amount（原幣）。預估與實際台幣由資料庫依各行原幣比例分配，手續費算在第一行。
      * 只剩一行時資料庫會把它變回一般交易。回傳 split_id（取消拆帳時 null）
      */
     async saveSplit({ split, tagNames = [] }) {
@@ -233,11 +235,17 @@ export function createTransactionsApi(db) {
 
     /**
      * 復原剛刪除的交易：用同樣的 id、建立時間、固定收支關聯寫回，再補上標籤。
-     * 資料庫觸發器會重設 updated_at（預估中的外幣刷卡也會重算預估值），其餘與刪除前相同。
+     * 資料庫觸發器會重設 updated_at；預估值與回壓時間寫回後會被觸發器重算，所以再改回原本的值
+     * （外幣刷卡的拆帳：各行預估是依比例分配的，逐行重算加起來可能差 1）。
      */
     async restore(snapshot) {
       assertOnline()
       await run(db.from('transactions').insert(snapshot.map((s) => s.row)))
+      for (const { row } of snapshot) {
+        if (row.original_amount == null) continue
+        const keep = row.amount == null ? { estimated_amount: row.estimated_amount } : { settled_at: row.settled_at }
+        await run(db.from('transactions').update(keep).eq('id', row.id))
+      }
       const names = [...new Set(snapshot.flatMap((s) => s.tagNames))]
       if (!names.length) return
       const ids = new Map()

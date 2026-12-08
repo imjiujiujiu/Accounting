@@ -3,9 +3,11 @@
 //   表單：form.split = { id, lines: [{ id, categoryId, amount, note, auto }] }；form.amount＝總額（帳單上的數字）。
 //     form.note＝整筆共用的備註（例：「7-11」）；line.note＝這一行自己的備註（例：「宵夜」，存在 line_note，可空白）。
 //     最後一行 auto＝true 時自動補差額（總額 − 其他行），使用者改了那一行就變成手動。
-//   第一版只有台幣支出可以拆：外幣刷卡、離線時拆帳鈕停用。固定收支也可以拆（2026-11-26，規則存各行，每期產生一筆拆帳）。
+//   只有主幣別（台幣）帳戶的支出可以拆：外幣現金帳戶、收入、離線時拆帳鈕停用。固定收支也可以拆（2026-11-26，規則存各行，每期產生一筆拆帳）。
+//   外幣刷卡也可以拆（2026-12-08）：總額（form.originalAmount）與各行金額都是原幣；預估台幣依各行原幣比例分配。
+//     回壓時填整筆的實際台幣（form.amount）與手續費（form.fee）：實際台幣依比例分到各行、手續費全部算在第一行（資料庫 save_split）。
 import { parseAmount, minorUnitOf, toInputString } from './money.js'
-import { newId } from './transactionForm.js'
+import { newId, isForeignForm } from './transactionForm.js'
 
 // 金額文字（同 display.js 的 formatAmount；這裡自己寫一份，避免 display.js ↔ split.js 互相 import）
 function formatAmount(minor, code, currencies) {
@@ -14,16 +16,22 @@ function formatAmount(minor, code, currencies) {
   return `${f.format(Math.abs(minor) / 10 ** d)} ${code}`
 }
 
-const mu = (ctx) => minorUnitOf(ctx.baseCurrency ?? 'TWD', ctx.currencies)
-const num = (v, ctx) => {
-  const n = parseAmount(v, mu(ctx))
+/** 各行金額的幣別：外幣刷卡為原幣，否則為主幣別 */
+export function splitCurrency(form, ctx) {
+  return isForeignForm(form) && form.originalCurrency ? form.originalCurrency : ctx.baseCurrency ?? 'TWD'
+}
+const mu = (ctx, form) => minorUnitOf(form ? splitCurrency(form, ctx) : ctx.baseCurrency ?? 'TWD', ctx.currencies)
+const num = (v, ctx, form) => {
+  const n = parseAmount(v, mu(ctx, form))
   return n === null || Number.isNaN(n) ? null : n
 }
+/** 總額欄位：外幣刷卡為原幣總額 */
+const totalOf = (form) => (isForeignForm(form) ? form.originalAmount : form.amount)
 
 /** 能不能拆（拆帳鈕停用的條件；已在拆帳中則一律可以繼續編輯） */
 export function canSplit(form, { online = true, accountCurrency, baseCurrency = 'TWD' } = {}) {
   if (form.split) return true
-  return form.type === 'expense' && !form.isForeign && online && (!accountCurrency || accountCurrency === baseCurrency)
+  return form.type === 'expense' && online && (!accountCurrency || accountCurrency === baseCurrency)
 }
 
 /** 開始拆帳：第一行帶入原本的分類，第二行自動補差額 */
@@ -85,17 +93,17 @@ export function fillAuto(form, ctx) {
   if (!lines) return
   const auto = lines.find((l) => l.auto)
   if (!auto) return
-  const total = num(form.amount, ctx)
-  const others = lines.filter((l) => l !== auto).reduce((s, l) => s + (num(l.amount, ctx) ?? 0), 0)
+  const total = num(totalOf(form), ctx, form)
+  const others = lines.filter((l) => l !== auto).reduce((s, l) => s + (num(l.amount, ctx, form) ?? 0), 0)
   const rest = total === null ? null : total - others
-  auto.amount = rest !== null && rest > 0 ? toInputString(rest, mu(ctx)) : ''
+  auto.amount = rest !== null && rest > 0 ? toInputString(rest, mu(ctx, form)) : ''
 }
 
 /** 各行加總與差額（最小單位） */
 export function splitSums(form, ctx) {
-  const total = num(form.amount, ctx)
-  const sum = form.split.lines.reduce((s, l) => s + (num(l.amount, ctx) ?? 0), 0)
-  return { total, sum, diff: total === null ? null : total - sum }
+  const total = num(totalOf(form), ctx, form)
+  const sum = form.split.lines.reduce((s, l) => s + (num(l.amount, ctx, form) ?? 0), 0)
+  return { total, sum, diff: total === null ? null : total - sum, currency: splitCurrency(form, ctx) }
 }
 
 /**
@@ -106,41 +114,88 @@ export function validateSplit(form, ctx) {
   const lines = form.split.lines.map((l) => {
     const e = {}
     if (!l.categoryId) e.categoryId = '請選擇分類'
-    const n = parseAmount(l.amount, mu(ctx))
+    const n = parseAmount(l.amount, mu(ctx, form))
     if (n === null) e.amount = '請輸入金額'
-    else if (Number.isNaN(n)) e.amount = '金額格式不正確'
+    else if (Number.isNaN(n)) e.amount = mu(ctx, form) === 0 ? '請輸入整數金額' : '金額格式不正確'
     else if (n <= 0) e.amount = '金額必須大於 0'
     return e
   })
   const errors = {}
   if (lines.some((e) => Object.keys(e).length)) errors.lines = lines
-  const { total, sum, diff } = splitSums(form, ctx)
+  const { total, sum, diff, currency: code } = splitSums(form, ctx)
   if (total !== null && !Number.isNaN(total) && total > 0 && diff !== 0) {
-    const code = ctx.baseCurrency ?? 'TWD'
     errors.splitSum = `各行加起來 ${formatAmount(sum, code, ctx.currencies)}，${diff > 0 ? '還差' : '多了'} ${formatAmount(Math.abs(diff), code, ctx.currencies)}`
   }
   return { ok: Object.keys(errors).length === 0, errors }
 }
 
+/**
+ * save_split 的共用欄位。外幣刷卡另帶 original_currency、amount（帳單上的實際台幣，空白＝預估）、fee（手續費）
+ */
+function splitHead(form, id, ctx) {
+  const head = { id, date: form.date, account_id: form.accountId, note: (form.note ?? '').trim() }
+  if (isForeignForm(form)) {
+    head.original_currency = form.originalCurrency
+    head.amount = num(form.amount, ctx)
+    head.fee = head.amount === null ? null : num(form.fee, ctx)
+  }
+  return head
+}
+/** 一行：台幣為 amount；外幣刷卡為 original_amount（原幣），實際台幣由資料庫依比例分配 */
+const lineAmount = (form, value, ctx) => (isForeignForm(form) ? { original_amount: value } : { amount: value })
+
 /** 表單 → save_split 的參數 */
 export function splitToPayload(form, tagNames, ctx) {
   return {
     split: {
-      id: form.split.id,
-      date: form.date,
-      account_id: form.accountId,
-      note: (form.note ?? '').trim(),
-      lines: form.split.lines.map((l) => ({ id: l.id, category_id: l.categoryId, amount: num(l.amount, ctx), note: (l.note ?? '').trim() })),
+      ...splitHead(form, form.split.id, ctx),
+      lines: form.split.lines.map((l) => ({ id: l.id, category_id: l.categoryId, ...lineAmount(form, num(l.amount, ctx, form), ctx), note: (l.note ?? '').trim() })),
     },
     tagNames,
   }
 }
 
-/** 既有拆帳 → form.split（lines 依 created_at 排序；金額為最小單位） */
+/** 取消拆帳（原本是拆帳、現在剩一行）→ save_split 的參數：只送一行，資料庫把它變回一般交易 */
+export function unsplitPayload(form, tagNames, ctx) {
+  return {
+    split: {
+      ...splitHead(form, form.splitWas, ctx),
+      lines: [{ id: form.id, category_id: form.categoryId, ...lineAmount(form, num(totalOf(form), ctx, form), ctx) }],
+    },
+    tagNames,
+  }
+}
+
+/** 既有拆帳 → form.split（lines 依 created_at 排序；金額為最小單位；外幣刷卡為原幣） */
 export function linesToSplit(splitId, lines, ctx) {
+  const foreign = lines[0]?.original_amount != null
+  const code = foreign ? lines[0].original_currency : ctx.baseCurrency ?? 'TWD'
+  const d = minorUnitOf(code, ctx.currencies)
   return {
     id: splitId,
-    lines: lines.map((t) => ({ id: t.id, categoryId: t.category_id, amount: toInputString(t.amount, mu(ctx)), note: t.line_note ?? '', auto: false })),
+    lines: lines.map((t) => ({
+      id: t.id,
+      categoryId: t.category_id,
+      amount: toInputString(foreign ? t.original_amount : t.amount, d),
+      note: t.line_note ?? '',
+      auto: false,
+    })),
+  }
+}
+
+/**
+ * 既有拆帳的整筆金額（填回表單用）：台幣＝{ amount }；外幣刷卡＝{ originalAmount（原幣總額）, amount（實際台幣，預估中為空）, fee }
+ */
+export function splitTotals(lines, ctx) {
+  const base = minorUnitOf(ctx.baseCurrency ?? 'TWD', ctx.currencies)
+  const sum = (k) => lines.reduce((s, l) => s + (l[k] ?? 0), 0)
+  if (lines[0]?.original_amount == null) return { amount: toInputString(sum('amount'), base) }
+  const settled = lines.every((l) => l.amount != null)
+  const fee = lines.some((l) => l.fee != null) ? toInputString(sum('fee'), base) : ''
+  return {
+    originalAmount: toInputString(sum('original_amount'), minorUnitOf(lines[0].original_currency, ctx.currencies)),
+    amount: settled ? toInputString(sum('amount'), base) : '',
+    fee: settled ? fee : '',
   }
 }
 
