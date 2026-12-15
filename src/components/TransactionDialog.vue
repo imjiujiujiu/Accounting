@@ -9,7 +9,7 @@ import { openAccountDrawer } from '../lib/accountDrawer.js'
 // 固定收支（需求 3.10）：新增時可設定「重複」，儲存時改存成規則（資料庫立刻補產生到今天為止的交易）；
 // 只有收入／支出、非外幣、連線中可以設定。由規則產生的交易顯示「來自固定收支 ›」，點擊跳到管理頁的該規則。
 // 「儲存後再記一筆」（需求 3.8）：新增時勾選，儲存成功（或暫存）後不關閉，換成新的一筆並帶入帳戶、日期、幣別、分類。
-// 每次開啟對話框都是未勾選；設定了重複時也可以勾（下一筆回到「不重複」）。
+// 每次開啟對話框都是未勾選；設定了重複時也可以勾（下一筆沿用重複設定）。
 // 拆帳（專案文件 claude/advance-and-split.md）：只有台幣帳戶的支出（含外幣刷卡）、連線中可以拆；存檔走 api.transactions.saveSplit。
 // 拆帳＋重複（2026-11-26）：存成拆帳規則（各行一起存），每期產生一筆拆帳。
 // 編輯拆帳時表單載入整筆的所有行；刪除＝刪除整筆。
@@ -56,7 +56,7 @@ const noAccounts = computed(() => !refs.accounts.length)
 
 // 儲存後再記一筆
 const keepAdding = ref(false)
-// 設定重複（固定收支）時也能再記一筆；下一筆回到「不重複」
+// 設定重複（固定收支）時也能再記一筆；下一筆沿用同樣的重複設定
 const showKeepAdding = computed(() => !editing.value)
 const continued = ref(false) // 目前這筆是「再記一筆」開的：金額自動聚焦（電腦版也是）
 /** 儲存完成：勾了「再記一筆」就換成新的一筆，否則關閉 */
@@ -66,8 +66,8 @@ function done(toast) {
   errors.value = {}
   continued.value = true
   form.value = continueForm(form.value)
+  // 重複設定沿用（每週、每月等依新日期推算），連續建立多條固定收支
   repeatErrors.value = {}
-  Object.assign(repeat, createRepeat())
   dirty.mark()
 }
 
