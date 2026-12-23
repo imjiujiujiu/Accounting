@@ -19,7 +19,7 @@ import { resolveCategoryColors, iconOn } from '../lib/logic/categoryColors.js'
 import { BaseButton, IconButton, TextInput, FormField, SelectMenu, Skeleton } from '../components/ui/index.js'
 import { refs, loadRefs, afterTransactionChange, showToast } from '../lib/store.js'
 import { api } from '../lib/api/index.js'
-import { OTHER } from '../lib/api/categories.js'
+import { OTHER, MISSED } from '../lib/api/categories.js'
 import { categoryIcon } from '../lib/logic/display.js'
 import { categoryTree } from '../lib/logic/categoryTree.js'
 import { confirmDialog, confirmDiscard } from '../lib/confirm.js'
@@ -120,14 +120,15 @@ const catGroups = computed(() =>
     ]),
   })),
 )
-const isFixed = (c) => (c.name === OTHER && !c.parent_id) || c.isOtherSub
+// 「漏記」由校正餘額使用，同「其他」不能改名、刪除
+const isFixed = (c) => ([OTHER, MISSED].includes(c.name) && !c.parent_id) || c.isOtherSub
 /** 「所屬分類」選項：無＋同收支的大分類（不含「其他」與自己） */
 function parentOptions(kind, selfId) {
   return [
     { value: '', label: '無' },
     ...categoryTree(refs.categories, kind)
       .map((n) => n.category)
-      .filter((c) => c.name !== OTHER && c.id !== selfId)
+      .filter((c) => ![OTHER, MISSED].includes(c.name) && c.id !== selfId)
       .map((c) => ({ value: c.id, label: c.name, icon: categoryIcon(c), iconColor: categoryColor(c) })),
   ]
 }

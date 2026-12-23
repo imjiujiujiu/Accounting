@@ -10,6 +10,8 @@ const MISSING_RELATION = ['PGRST205', '42P01']
 const MISSING_FUNCTION = ['PGRST202', '42883']
 // 刪除後的收容分類
 export const OTHER = '其他'
+/** 校正餘額的差額分類，第一次用到時由資料庫建立 */
+export const MISSED = '漏記'
 
 export function createCategoriesApi(db) {
   return {

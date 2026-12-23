@@ -20,6 +20,8 @@ import { accountGroups, moveAccount } from '../lib/logic/accounts.js'
 import { confirmDialog, confirmState, confirmDiscard } from '../lib/confirm.js'
 import { accountDrawer } from '../lib/accountDrawer.js'
 import { useRoute, useRouter } from 'vue-router'
+import { openBalanceCheck, balanceDialog } from '../lib/dialog.js'
+import { today } from '../lib/logic/period.js'
 
 const props = defineProps({ open: Boolean })
 const emit = defineEmits(['close'])
@@ -69,6 +71,12 @@ async function select(id) {
   }
   filters.accountId = id
   emit('close')
+}
+
+/** 今年只寫月日，往年加年份 */
+const checkDate = (d) => (d.slice(0, 4) === today().slice(0, 4) ? d.slice(5) : d).replaceAll('-', '/')
+async function check(a) {
+  if (await leaveEditor()) openBalanceCheck(a.id)
 }
 
 async function remove(a) {
@@ -224,7 +232,7 @@ async function onHandleKey(e, g, a) {
 // Esc：確認對話框開著時交給它；編輯框開著時只離開編輯（不論焦點在哪）；都沒有才關閉側選單
 // （下拉選單開著時，useClickOutside 會先攔下 Esc，只關下拉）
 function onKey(e) {
-  if (e.key !== 'Escape' || !props.open || confirmState.open) return
+  if (e.key !== 'Escape' || !props.open || confirmState.open || balanceDialog.open) return
   if (editingId.value) leaveEditor()
   else emit('close')
 }
@@ -278,7 +286,7 @@ watch(
           <span v-if="g.total !== null" class="body2-bold c-text num">{{ money(g.total) }}</span>
         </p>
         <template v-for="a in g.accounts" :key="a.id">
-          <AccountEditor v-if="editingId === a.id" :ref="setEditor" :account="a" @done="editingId = null" @cancel="editingId = null" />
+          <AccountEditor v-if="editingId === a.id" :ref="setEditor" :account="a" @check="check(a)" @done="editingId = null" @cancel="editingId = null" />
           <div
             v-else
             class="row item"
@@ -310,10 +318,13 @@ watch(
             <span v-else class="handle-spacer" aria-hidden="true"></span>
             <span class="name">
               <span class="body1-bold">{{ a.name }}</span>
+              <span v-if="a.last_check_date" class="caption c-text">上次校正 {{ checkDate(a.last_check_date) }}</span>
               <span v-if="a.pending_count" class="caption c-supply">另有 {{ a.pending_count }} 筆預估</span>
             </span>
             <span class="body1-bold num" :class="a.balance < 0 ? 'c-expense' : 'c-title'">{{ balance(a) }}</span>
             <span class="actions">
+              <!-- 信用卡用「上期帳單」核對，不提供校正。手機列寬不夠，入口在編輯框裡 -->
+              <IconButton v-if="a.type !== 'credit_card'" class="check-btn" icon="price_check" label="校正餘額" @click="check(a)" />
               <IconButton icon="pen" label="編輯" @click="startEdit(a.id)" />
               <IconButton v-if="a.canDelete" icon="trash" label="刪除" tone="danger" :disabled="busy" @click="remove(a)" />
             </span>
@@ -402,6 +413,7 @@ watch(
     padding: var(--sp-16) var(--sp-16) calc(var(--sp-24) + env(safe-area-inset-bottom));
     gap: var(--sp-16);
   }
+  .actions .check-btn { display: none; }
 }
 
 .fade-enter-active, .fade-leave-active { transition: opacity .2s; }

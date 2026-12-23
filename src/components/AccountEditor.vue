@@ -16,7 +16,7 @@ import { confirmDiscard } from '../lib/confirm.js'
 import { createDirty } from '../lib/dirty.js'
 
 const props = defineProps({ account: { type: Object, default: null } })
-const emit = defineEmits(['done', 'cancel'])
+const emit = defineEmits(['done', 'cancel', 'check'])
 
 const typeOptions = ACCOUNT_TYPES.map((t) => ({ value: t.key, label: t.label }))
 const currencyOptions = computed(() => refs.currencies.map((c) => ({ value: c.code, label: `${c.name_zh} ${c.code}` })))
@@ -86,6 +86,8 @@ async function save() {
         <SelectMenu v-model="f.statementDay" :options="dayOptions" />
       </FormField>
     </div>
+    <!-- 手機的校正餘額入口（電腦版在帳戶列上） -->
+    <BaseButton v-if="a && a.type !== 'credit_card'" class="check" icon="price_check" @click="emit('check')">校正餘額</BaseButton>
     <div class="foot">
       <span class="body2 c-expense">{{ error }}</span>
       <BaseButton @click="cancel">取消</BaseButton>
@@ -100,6 +102,8 @@ async function save() {
   background: var(--color-card); border: 1px solid var(--color-primary); border-radius: var(--r-12);
 }
 .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-12); align-items: start; }
+.check { display: none; justify-content: center; }
+@media (max-width: 760px) { .check { display: inline-flex; } }
 .foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-12); }
 .foot > span { flex: 1; min-width: 0; }
 </style>

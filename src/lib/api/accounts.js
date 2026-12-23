@@ -29,6 +29,7 @@ export function createAccountsApi(db) {
      *   pending_unestimated_count 其中幾筆沒有預估值、未計入
      *   txn_count                 被幾筆交易使用
      *   rule_count                被幾條固定收支使用（未套用 20261023_recurring_rules.sql 時視為 0）
+     *   last_check_date           上次校正餘額的日期（沒校正過為 null）
      *   canDelete                 兩者皆為 0 才能刪除
      */
     async list() {
@@ -47,6 +48,7 @@ export function createAccountsApi(db) {
         initial_balance: Number(a.initial_balance),
         rule_count: Number(a.rule_count ?? 0),
         statement_day: a.statement_day ?? null,
+        last_check_date: a.last_check_date ?? null,
         canDelete: a.txn_count === 0 && Number(a.rule_count ?? 0) === 0,
       }))
     },
@@ -66,6 +68,36 @@ export function createAccountsApi(db) {
       assertOnline()
       const { data } = await run(db.from('accounts').update(pick(patch)).eq('id', id).select().single())
       return data
+    },
+
+    /** 某天結束時的帳面餘額（不含之後日期的交易） */
+    async balanceOn(id, date) {
+      const { data } = await run(db.rpc('balance_on', { p_account_id: id, p_date: date }))
+      return Number(data ?? 0)
+    },
+
+    /** 校正餘額：差額由資料庫記成「漏記」，之後補記校正日以前的交易會自動重算 */
+    async checkBalance({ accountId, actual, date, uncounted = false }) {
+      assertOnline()
+      const { data } = await run(
+        db.rpc('save_balance_check', { p_account_id: accountId, p_actual: actual, p_date: date, p_uncounted: uncounted }),
+      )
+      return data
+    },
+    /** 漏記要不要計入收支 */
+    async updateCheck(id, { uncounted }) {
+      assertOnline()
+      await run(db.from('balance_checks').update({ uncounted }).eq('id', id))
+    },
+    /** 刪除校正（漏記交易一起刪除）。回傳原本的紀錄，給「復原」用 */
+    async removeCheck(id) {
+      assertOnline()
+      const { data } = await run(db.from('balance_checks').delete().eq('id', id).select().single())
+      return data
+    },
+    async restoreCheck(row) {
+      assertOnline()
+      await run(db.from('balance_checks').insert(row))
     },
 
     async setActive(id, isActive) {
