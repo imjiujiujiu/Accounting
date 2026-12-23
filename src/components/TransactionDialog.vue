@@ -136,8 +136,10 @@ watch(
       dirty.mark()
       return
     }
-    form.value = createEmptyForm()
+    form.value = { ...createEmptyForm(), ...txnDialog.preset }
     dirty.mark()
+    // 從校正餘額來的：帳戶已指定，不自動帶入（轉入時轉出帳戶留給使用者選）
+    if (txnDialog.preset) return
     const f = form.value // reactive 版本，下方比對才會相等
     // 帳戶自動帶入上一筆使用的帳戶（找不到時用排序第一的帳戶）
     // 佇列裡有還沒同步的交易時，以最後一筆為準

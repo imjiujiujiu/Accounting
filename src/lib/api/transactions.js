@@ -269,7 +269,7 @@ export function createTransactionsApi(db) {
     /** 上一筆使用的帳戶（新增交易時自動帶入），以最後建立的交易為準，跨裝置一致 */
     async lastUsedAccountId() {
       const { data } = await run(
-        db.from('transactions').select('account_id').order('created_at', { ascending: false }).limit(1),
+        db.from('transactions').select('account_id').is('balance_check_id', null).order('created_at', { ascending: false }).limit(1),
       )
       return data?.[0]?.account_id ?? null
     },

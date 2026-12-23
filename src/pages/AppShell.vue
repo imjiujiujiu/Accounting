@@ -7,6 +7,7 @@ import AccountDrawer from '../components/AccountDrawer.vue'
 import BottomNav from '../components/BottomNav.vue'
 import TransactionDialog from '../components/TransactionDialog.vue'
 import RuleDialog from '../components/RuleDialog.vue'
+import BalanceDialog from '../components/BalanceDialog.vue'
 import { ConfirmDialog, BaseButton } from '../components/ui/index.js'
 import Icon from '../components/Icon.vue'
 import { refs, loadRefs, toast, afterTransactionChange, showToast, pauseToast, resumeToast, runToastAction } from '../lib/store.js'
@@ -51,6 +52,8 @@ async function retry() {
     </button>
     <BottomNav />
     <AccountDrawer :open="accountDrawer.open" @close="closeAccountDrawer" />
+    <!-- 補記交易時疊在校正對話框上面，所以放在前面 -->
+    <BalanceDialog />
     <TransactionDialog />
     <RuleDialog />
     <ConfirmDialog />

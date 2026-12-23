@@ -56,10 +56,10 @@ export function rangeLabel(range) {
 const CATEGORY_ICONS = {
   expense: {
     餐飲: 'food', 交通: 'bus', 購物: 'shopping', 居住: 'home', 娛樂: 'entertainment', 醫療: 'medical',
-    學習: 'learn', 捐贈: 'donate', 投資: 'invest', 送禮: 'gift', 代墊: 'handshake', 其他: 'otherExpense',
+    學習: 'learn', 捐贈: 'donate', 投資: 'invest', 送禮: 'gift', 代墊: 'handshake', 漏記: 'help', 其他: 'otherExpense',
   },
   // 獎金、投資收益為舊版預設，保留對應
-  income: { 薪水: 'salary', 回饋: 'redeem', 投資: 'stock', 代墊: 'handshake', 其他: 'otherIncome', 獎金: 'gift', 投資收益: 'stock' },
+  income: { 薪水: 'salary', 回饋: 'redeem', 投資: 'stock', 代墊: 'handshake', 漏記: 'help', 其他: 'otherIncome', 獎金: 'gift', 投資收益: 'stock' },
 }
 const FALLBACK_ICON = { expense: 'category', income: 'category' }
 
@@ -124,6 +124,8 @@ export function rowView(txn, ctx) {
 
   const sign = txn.type === 'income' ? 1 : -1
   const counted = txn.counted_amount ?? null
+  // 校正餘額的漏記，使用者勾了「不計入收支」
+  const uncounted = !!txn.uncounted
   return {
     title: txn.note || cat?.name || (txn.type === 'income' ? '收入' : '支出'),
     icon: categoryIcon(cat),
@@ -136,12 +138,14 @@ export function rowView(txn, ctx) {
       txn.original_amount != null ? `${sign < 0 ? '-' : '+'} ${formatAmount(txn.original_amount, txn.original_currency, cs)}` : '',
     amountText: counted === null ? '—' : formatSigned(sign * counted, cur, cs),
     // 代墊在「全部帳戶」不計入收支：金額改灰色（同轉帳）
-    amountTone: isUncountedAdvance(txn, ctx.categoriesById, ctx.advanceCounted ?? true) ? 'transfer' : txn.type,
+    amountTone: uncounted || isUncountedAdvance(txn, ctx.categoriesById, ctx.advanceCounted ?? true) ? 'transfer' : txn.type,
     // 金額下方的小字：不計入時說明（提案）
-    note: isUncountedAdvance(txn, ctx.categoriesById, ctx.advanceCounted ?? true)
+    note: uncounted || isUncountedAdvance(txn, ctx.categoriesById, ctx.advanceCounted ?? true)
       ? '不計入'
       : ctx.scopeCurrency && cur !== ctx.scopeCurrency ? '不計入' : '',
-    noteTitle: isUncountedAdvance(txn, ctx.categoriesById, ctx.advanceCounted ?? true)
+    noteTitle: uncounted
+      ? '漏記：校正時選擇不計入收支'
+      : isUncountedAdvance(txn, ctx.categoriesById, ctx.advanceCounted ?? true)
       ? '代墊：選「全部帳戶」時不計入收支'
       : '外幣錢包：不計入台幣合計',
     originalText: txn.original_amount != null ? `${sign < 0 ? '-' : '+'}${formatAmount(txn.original_amount, txn.original_currency, cs)}` : '',
@@ -222,7 +226,7 @@ export function groupByDay(rows, ctx, scopeCurrency = 'TWD') {
       groups.push(cur)
     }
     cur.rows.push(t)
-    if (t.type === 'transfer' || t.counted_amount == null) continue
+    if (t.type === 'transfer' || t.counted_amount == null || t.uncounted) continue
     if (isUncountedAdvance(t, ctx.categoriesById ?? new Map(), ctx.advanceCounted ?? true)) continue
     const acc = ctx.accountsById.get(t.account_id)
     if ((acc?.currency ?? 'TWD') !== scopeCurrency) continue

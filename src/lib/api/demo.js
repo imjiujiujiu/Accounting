@@ -109,7 +109,7 @@ function seed() {
     rule({ id: 'r-laptop', type: 'expense', account_id: 'a-cube', category_id: c('expense', '3C'), amount: 3500, note: '筆電分期',
       freq: 'monthly', month_day: 15, start_date: monthStart(13).slice(0, 8) + '15', max_count: 12, generated_count: 12 }),
   ]
-  return { accounts, categories, tags, transactions, rules, defaultRates: [{ currency: 'JPY', rate: 0.21 }] }
+  return { accounts, categories, tags, transactions, rules, checks: [], defaultRates: [{ currency: 'JPY', rate: 0.21 }] }
 }
 
 /** 依比例分配（比照資料庫 split_allocate：累計四捨五入，加總＝總額） */
@@ -131,7 +131,41 @@ export function createDemoApi() {
   const db = seed()
   // 網址加 ?delay=毫秒（例：?delay=3000#/）可放慢回應，用來檢查骨架屏等讀取中畫面
   const ms = (typeof location !== 'undefined' && Number(new URLSearchParams(location.search).get('delay'))) || 80
-  const delay = (v) => new Promise((r) => setTimeout(() => r(clone(v)), ms))
+  const delay = (v) => syncChecks() || new Promise((r) => setTimeout(() => r(clone(v)), ms))
+  // 校正餘額（比照資料庫 20261223_balance_check）：每次寫入後依日期重算漏記
+  const balanceOn = (a, date) =>
+    db.transactions.reduce((sum, t) => {
+      if (t.date > date) return sum
+      const n = t.amount != null ? t.amount + (t.fee ?? 0) : t.estimated_amount ?? 0
+      if (t.account_id === a.id) sum += t.type === 'income' ? n : -n
+      if (t.to_account_id === a.id) sum += t.to_amount
+      return sum
+    }, a.initial_balance)
+  function syncChecks() {
+    for (const c of [...db.checks].sort((x, y) => x.date.localeCompare(y.date))) {
+      const a = db.accounts.find((x) => x.id === c.account_id)
+      const diff = a ? c.opening_balance - balanceOn(a, addDays(c.date, -1)) : 0
+      const t = db.transactions.find((x) => x.balance_check_id === c.id)
+      if (!diff) {
+        if (t) db.transactions = db.transactions.filter((x) => x !== t)
+        continue
+      }
+      const type = diff > 0 ? 'income' : 'expense'
+      const id = `c-${type}-漏記`
+      if (!db.categories.some((x) => x.id === id)) {
+        db.categories.push({ id, name: '漏記', kind: type, sort_order: 98, is_active: true, icon: null, color: null, parent_id: null })
+      }
+      const patch = { type, category_id: id, amount: Math.abs(diff), uncounted: c.uncounted }
+      if (t) Object.assign(t, patch)
+      else {
+        db.transactions.push({
+          id: uid(), date: c.date, account_id: c.account_id, to_account_id: null, to_amount: null, estimated_amount: null, original_amount: null,
+          original_currency: null, fee: null, note: '', line_note: '', settled_at: null, tags: [], recurring_rule_id: null, occurrence_date: null,
+          split_id: null, balance_check_id: c.id, created_at: new Date().toISOString(), ...patch,
+        })
+      }
+    }
+  }
   // 比照資料庫 require_leaf_category：交易與固定收支只能用最底層的分類
   // 比照資料庫 collapse_category：大分類只剩「其他X」時，交易與規則歸回大分類並刪除「其他X」
   const collapse = (parentId) => {
@@ -201,7 +235,7 @@ export function createDemoApi() {
   // 代墊：比照資料庫 advance_counted（選單一帳戶、或分類只選代墊時才算）
   const catOf = (id) => db.categories.find((x) => x.id === id)
   const advanceCounted = (f) => !!f.accountId || (!!f.categoryIds?.length && f.categoryIds.every((id) => isAdvanceCategory(catOf(id))))
-  const counts = (f) => (t) => advanceCounted(f) || !isAdvanceCategory(catOf(t.category_id))
+  const counts = (f) => (t) => !t.uncounted && (advanceCounted(f) || !isAdvanceCategory(catOf(t.category_id)))
 
   return {
     transactions: {
@@ -385,7 +419,7 @@ export function createDemoApi() {
         return delay(currency && original ? estimate(currency, original) : null)
       },
       async lastUsedAccountId() {
-        const last = [...db.transactions].sort((a, b) => b.created_at.localeCompare(a.created_at))[0]
+        const last = db.transactions.filter((t) => !t.balance_check_id).sort((a, b) => b.created_at.localeCompare(a.created_at))[0]
         return delay(last?.account_id ?? null)
       },
     },
@@ -412,7 +446,8 @@ export function createDemoApi() {
             }
           }
           const rule_count = db.rules.filter((r) => r.account_id === a.id).length
-          return { ...a, balance, pending_count: pending.size, pending_unestimated_count: pendingNo.size, txn_count: count, rule_count, canDelete: count === 0 && rule_count === 0 }
+          const last_check_date = db.checks.filter((c) => c.account_id === a.id).map((c) => c.date).sort().at(-1) ?? null
+          return { ...a, balance, last_check_date, pending_count: pending.size, pending_unestimated_count: pendingNo.size, txn_count: count, rule_count, canDelete: count === 0 && rule_count === 0 }
         })
         return delay(rows.sort((x, y) => x.sort_order - y.sort_order))
       },
@@ -430,6 +465,34 @@ export function createDemoApi() {
         Object.assign(a, patch)
         return delay(a)
       },
+      async balanceOn(id, date) {
+        return delay(balanceOn(acc(id), date))
+      },
+      async checkBalance({ accountId, actual, date, uncounted = false }) {
+        const a = acc(accountId)
+        if (a.type === 'credit_card') throw new ApiError('invalid', '信用卡請用「上期帳單」核對')
+        let c = db.checks.find((x) => x.account_id === accountId && x.date === date)
+        // 當天已記的交易（不含漏記）算在校正日開始之後
+        const adj = db.transactions.filter((t) => c && t.balance_check_id === c.id).reduce((s, t) => s + (t.type === 'income' ? t.amount : -t.amount), 0)
+        const opening_balance = actual - (balanceOn(a, date) - adj - balanceOn(a, addDays(date, -1)))
+        if (!c) db.checks.push((c = { id: uid(), account_id: accountId, date, created_at: new Date().toISOString() }))
+        Object.assign(c, { opening_balance, uncounted })
+        return delay(c.id)
+      },
+      async updateCheck(id, { uncounted }) {
+        db.checks.find((c) => c.id === id).uncounted = uncounted
+        return delay(null)
+      },
+      async removeCheck(id) {
+        const row = db.checks.find((c) => c.id === id)
+        db.checks = db.checks.filter((c) => c.id !== id)
+        db.transactions = db.transactions.filter((t) => t.balance_check_id !== id)
+        return delay(row)
+      },
+      async restoreCheck(row) {
+        db.checks.push(row)
+        return delay(null)
+      },
       async setActive(id, isActive) {
         return this.update(id, { is_active: isActive })
       },
@@ -442,6 +505,7 @@ export function createDemoApi() {
           throw new ApiError('in_use', '這個帳戶已有交易，無法刪除')
         }
         db.accounts = db.accounts.filter((a) => a.id !== id)
+        db.checks = db.checks.filter((c) => c.account_id !== id)
         return delay(null)
       },
     },
@@ -451,7 +515,7 @@ export function createDemoApi() {
         return delay(
           db.categories.map((c) => {
             const txn_count = db.transactions.filter((t) => t.category_id === c.id).length
-            return { ...c, txn_count, rule_count: db.rules.filter((r) => r.category_id === c.id).length, canDelete: c.name !== '其他' }
+            return { ...c, txn_count, rule_count: db.rules.filter((r) => r.category_id === c.id).length, canDelete: !['其他', '漏記'].includes(c.name) }
           }),
         ).then(withParentIcons)
       },
@@ -459,7 +523,7 @@ export function createDemoApi() {
       async recent(kind, limit = 5) {
         const seen = []
         const rows = [...db.transactions]
-          .filter((t) => t.type === kind && t.category_id && !t.occurrence_date)
+          .filter((t) => t.type === kind && t.category_id && !t.occurrence_date && !t.balance_check_id)
           .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
         for (const t of rows) {
           if (!seen.includes(t.category_id)) seen.push(t.category_id)
@@ -536,7 +600,7 @@ export function createDemoApi() {
       // 小分類刪到只剩「其他X」就收回單層。有小分類的大分類不能刪除
       async remove(id) {
         const c = db.categories.find((x) => x.id === id)
-        if (c.name === '其他' && !c.parent_id) throw new ApiError('invalid', '「其他」不能刪除')
+        if (['其他', '漏記'].includes(c.name) && !c.parent_id) throw new ApiError('invalid', `「${c.name}」不能刪除`)
         if (db.categories.some((x) => x.parent_id === id)) throw new ApiError('invalid', `「${c.name}」還有小分類，請先刪除小分類`)
         const parent = c.parent_id ? db.categories.find((x) => x.id === c.parent_id) : null
         if (parent && c.name === `其他${parent.name}`) throw new ApiError('invalid', `「${c.name}」不能刪除`)
