@@ -111,3 +111,19 @@ export function toQueryFilters(f, categories) {
   })
   return { ...f, categoryIds: ids }
 }
+
+/**
+ * 搜尋的字剛好是分類名稱（不分大小寫、整個名稱相同）時，回傳「只看這個分類」的條件；沒有則 null。
+ * 支出、收入都有同名分類（例：代墊）時兩個都勾；有小分類的大分類＝勾整組。
+ */
+export function categoryByName(keyword, categories) {
+  const q = String(keyword ?? '').trim().toLowerCase()
+  if (!q) return null
+  const matched = KINDS.flatMap((k) => categories.filter((c) => c.kind === k && c.name.trim().toLowerCase() === q))
+  if (!matched.length) return null
+  const categoryIds = matched.flatMap((c) => {
+    const kids = childIds(c, categories)
+    return kids.length ? kids : [c.id]
+  })
+  return { category: matched[0], types: matched.map((c) => c.kind), categoryIds }
+}

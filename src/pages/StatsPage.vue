@@ -77,8 +77,8 @@ const kindName = computed(() => (kind.value === 'expense' ? '支出' : '收入')
 
 <style scoped>
 .page, .swipe-body { display: flex; flex-direction: column; gap: var(--sp-24); }
-/* 左右滑時內容移出畫面，不產生橫向捲軸 */
-@media (max-width: 760px) { .page { overflow-x: clip; } }
+/* 左右滑時內容移出畫面，不產生橫向捲軸；裁切邊界推到螢幕邊，篩選鈕的數字圓點才不會被切掉 */
+@media (max-width: 760px) { .page { overflow-x: clip; margin: 0 calc(-1 * var(--sp-16)); padding: 0 var(--sp-16); } }
 
 /* 支出｜收入：同管理頁頂端的分段切換 */
 .seg {
