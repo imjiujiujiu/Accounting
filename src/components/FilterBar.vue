@@ -5,7 +5,7 @@ import { ref, computed, watch } from 'vue'
 import Icon from './Icon.vue'
 import FilterMenu from './FilterMenu.vue'
 import PeriodPicker from './PeriodPicker.vue'
-import { BaseButton } from './ui/index.js'
+import { BaseButton, IconButton } from './ui/index.js'
 import { filters, refs, categoryColor } from '../lib/store.js'
 import {
   groupState, isCategoryChecked, toggleGroup, toggleCategory, toggleTransfer, selectionCount,
@@ -23,6 +23,17 @@ watch(keyword, (v) => {
   clearTimeout(timer)
   timer = setTimeout(() => (filters.keyword = v), 300)
 })
+const searchInput = ref(null)
+/** 立即清掉關鍵字（不等 300ms） */
+function resetKeyword() {
+  clearTimeout(timer)
+  keyword.value = ''
+  filters.keyword = ''
+}
+function clearKeyword() {
+  resetKeyword()
+  searchInput.value?.focus()
+}
 watch(() => filters.keyword, (v) => v !== keyword.value && (keyword.value = v))
 
 // ---- 分類：支出／收入各有「全部」，轉帳一個選項 ----
@@ -118,9 +129,7 @@ function clearAll() {
 const anyFilter = computed(() => totalCount.value > 0 || !!keyword.value.trim())
 function clearFilters() {
   clearAll()
-  clearTimeout(timer)
-  keyword.value = ''
-  filters.keyword = ''
+  resetKeyword()
 }
 </script>
 
@@ -129,8 +138,9 @@ function clearFilters() {
     <div class="left">
       <label class="search">
         <Icon name="search" color="var(--color-text)" />
-        <span class="sr-only">搜尋備註</span>
-        <input v-model="keyword" type="search" placeholder="搜尋" />
+        <input ref="searchInput" v-model="keyword" type="search" placeholder="搜尋" aria-label="搜尋備註" />
+        <!-- 取代瀏覽器內建的清除鈕；mousedown.prevent：按下時輸入框不失焦（手機鍵盤不收起） -->
+        <IconButton v-if="keyword" icon="close" label="清除搜尋" :size="20" @mousedown.prevent @click="clearKeyword" />
       </label>
       <button class="chip filter-btn" type="button" :class="{ on: totalCount }" aria-label="篩選" @click="sheetOpen = true">
         <Icon name="discoverTune" :color="totalCount ? 'var(--color-primary)' : 'var(--color-title)'" />
@@ -249,8 +259,13 @@ function clearFilters() {
 }
 .search:hover { border-color: var(--color-line-hover); }
 .search input { flex: 1; min-width: 0; background: none; border: 0; outline: none; font-size: 16px; }
+.search input::-webkit-search-cancel-button { display: none; }
 .search input::placeholder { color: var(--color-placeholder); }
 .search:focus-within { border-color: var(--color-primary); }
+/* 觸控裝置：清除鈕點擊範圍 44px（視覺位置不變），比照帳戶側選單 */
+@media (hover: none), (pointer: coarse) {
+  .search :deep(.icon-button) { width: 44px; height: 44px; margin: 0 -12px; }
+}
 @media (max-width: 1100px) {
   .filter { flex-wrap: wrap; }
 }
