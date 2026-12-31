@@ -1,8 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   groupState, isCategoryChecked, toggleGroup, toggleCategory, toggleTransfer, selectionCount, toQueryFilters,
-  parentState, toggleParent,
-} from './categoryFilter.js'
+  parentState, toggleParent, categoryByName } from './categoryFilter.js'
 
 const cats = [
   { id: 'food', kind: 'expense' },
@@ -112,5 +111,26 @@ describe('分類篩選：兩層分類', () => {
     let g = apply(empty, toggleParent(meal, empty, tree))
     g = apply(g, toggleGroup('income', g, tree))
     expect(toQueryFilters(g, tree).categoryIds.sort()).toEqual(['dinner', 'lunch', 'salary'])
+  })
+})
+
+describe('categoryByName（搜尋的字是分類名稱）', () => {
+  const list = [
+    { id: 'food', kind: 'expense', name: '餐飲', parent_id: null },
+    { id: 'lunch', kind: 'expense', name: '午餐', parent_id: 'food' },
+    { id: 'drink', kind: 'expense', name: '飲料', parent_id: 'food' },
+    { id: 'adv-e', kind: 'expense', name: '代墊', parent_id: null },
+    { id: 'adv-i', kind: 'income', name: '代墊', parent_id: null },
+  ]
+  it('支出、收入同名時兩個都勾', () => {
+    expect(categoryByName(' 代墊 ', list)).toMatchObject({ types: ['expense', 'income'], categoryIds: ['adv-e', 'adv-i'] })
+  })
+  it('小分類只勾自己，有小分類的大分類勾整組', () => {
+    expect(categoryByName('午餐', list)).toMatchObject({ types: ['expense'], categoryIds: ['lunch'] })
+    expect(categoryByName('餐飲', list)).toMatchObject({ types: ['expense'], categoryIds: ['lunch', 'drink'] })
+  })
+  it('空白或只符合部分名稱時沒有', () => {
+    expect(categoryByName('', list)).toBeNull()
+    expect(categoryByName('餐', list)).toBeNull()
   })
 })
